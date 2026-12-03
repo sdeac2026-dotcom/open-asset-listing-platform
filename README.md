@@ -36,6 +36,64 @@ RFP constraint (§4), enforced in CI by `tools/audit_asset_agnostic.sh`.
 
 ---
 
+## Data on the frontend — works with or without a backend
+
+The trading terminal never shows an empty screen again. On boot the UI
+probes for a platform server (same-origin or the configured **Backend**
+URL); if none answers within ~2.5 s it switches to **on-chain data
+mode** and reads the public Stellar Horizon API directly from the
+browser — no key, no account, read-only:
+
+- **Live SDEX order books** for PESA/XLM and PESA/PUSD (real resting
+  offers on the Stellar network), with a live per-market status
+  (`live` / `one side` / `no book`) in the market selector.
+- **Real executed trades** — the trades tape shows actual on-chain fills
+  (price, size, time), not placeholders.
+- **Real OHLCV candles** from Horizon trade aggregations; the starting
+  interval auto-climbs (1m → 1d) so sparse markets still draw a chart.
+- **Real asset facts** on the Transparency page: PESA fixed supply
+  (100,000,000, issuer locked on-chain), PUSD supply and holders,
+  native XLM supply from the newest ledger, and a live on-chain
+  reconciliation (Horizon ledger + per-market book state).
+
+The status pill in the top bar tells you which source is active:
+
+| Pill | Meaning |
+| --- | --- |
+| `live` (green) | Exchange server connected — full trading, sign-in, wallet, admin |
+| `on-chain` (blue) | No server; market data is LIVE from the public Stellar network (read-only) |
+| `offline` (red) | Neither the server nor Horizon is reachable |
+
+If a backend appears later, the terminal detects it within 60 s and
+reconnects automatically. To point the UI at a testnet Horizon, visit
+once with `?horizon=https://horizon-testnet.stellar.org`.
+
+Verified by `node tools/e2e_chain.mjs` (33 assertions against the real
+Horizon API — runs in CI on every push).
+
+## Sign-in credentials (development seed)
+
+Accounts live on the **exchange server** — they are created when the
+server starts from `config/seed.json`. The interface cannot sign you in
+without one (it will say so, and list these accounts, when it is in
+on-chain mode).
+
+| Account | Password | Role |
+| --- | --- | --- |
+| `trader` | `trader-dev-pass` | individual tier — trading demo |
+| `makerbot` | `makerbot-dev-pass` | institutional tier — reference market maker |
+| `listing1`, `listing2` | `listing1-dev-pass`, `listing2-dev-pass` | listing officers (dual control) |
+| `compliance` | `compliance-dev-pass` | compliance officer |
+| `treasury` | `treasury-dev-pass` | treasury operator (withdrawals) |
+| `root` | `root-dev-pass` | superadmin (full admin console) |
+
+These are development seed values: rotate all of them before staging
+(change `config/seed.json`, or the server's bootstrap env documented in
+the runbooks). There is deliberately no self-service sign-up — account
+creation is an administrative/onboarding decision.
+
+---
+
 ## Quickstart (one machine, < 10 minutes)
 
 Prerequisites: Rust 1.75+ (or Docker), Node 22+.
@@ -69,6 +127,7 @@ docker compose --profile observability up    # + Prometheus + Grafana
 ### Verify the whole platform
 
 ```bash
+node tools/e2e_chain.mjs                    # 33 on-chain data-mode assertions (live Horizon)
 node tools/e2e_check.mjs                     # 50 end-to-end assertions
 cd cpp/verifier && make check                # cross-language determinism proof
 bash tools/audit_asset_agnostic.sh           # asset-agnostic core audit
@@ -116,15 +175,19 @@ CI runs all of the above on every push (`.github/workflows/ci.yml`).
 
 The interface deploys as a static site to GitHub Pages via
 `.github/workflows/pages.yml` — no build step (ADR-006). Pages serves the
-frontend only; point it at a running platform server to trade:
+frontend only. Thanks to on-chain data mode the Pages site is never
+empty: it shows live books, trades, candles and asset facts straight
+from Horizon the moment it loads. To trade on the venue's own books,
+point it at a running platform server:
 
 1. Deploy the server anywhere (Docker: `deploy/docker-compose.yml`, or
    `cargo run -p server`), on any domain with CORS/WebSocket access.
 2. Open the Pages site, click **Backend** in the top bar, and enter the
    server URL — or visit the site once with `?api=https://your-server`
-   (the value persists in `localStorage`, per browser).
-3. Without a backend the terminal stays in offline mode with a clear
-   status message; same-origin self-hosting remains unchanged
+   (the value persists in `localStorage`, per browser). The terminal
+   reconnects automatically once the server answers.
+3. Without a backend the terminal runs in read-only on-chain data mode
+   with a clear status; same-origin self-hosting remains unchanged
    (`cargo run -p server -- --frontend-dir ../frontend`).
 
 ## Hosting the backend
@@ -201,6 +264,11 @@ OALP_HORIZON_URL=https://horizon-mainnet.stellar.org docker compose up -d oalp-s
 ## Security model (implemented)
 
 - PBKDF2-HMAC-SHA256 password hashing, constant-time comparisons
+- Reservation accounting invariant (regression-tested): `reserved >= 0`
+  and `available == balance − reserved` always — fully-filled taker
+  orders settle through the ledger and never hold a reservation, and a
+  release can never push `available` above the ledger balance
+  (`rust/crates/server/src/state.rs` → `reservation_tests`)
 - TOTP (RFC 6238) second factor enforced for withdrawals and API-key
   creation; API keys are scoped (`read`/`trade`/`withdraw`) and
   HMAC-SHA256 request-signed with a 30s freshness window

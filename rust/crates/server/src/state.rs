@@ -293,7 +293,21 @@ impl AppState {
         let mut map = self.reservations.lock().unwrap();
         let key = (account, asset.to_string());
         let cur = map.get(&key).cloned().unwrap_or(Decimal::zero());
-        let next = cur.checked_sub(&delta).unwrap_or(Decimal::zero());
+        let next = match cur.checked_sub(&delta) {
+            Ok(v) if v.is_negative() => {
+                // Over-release attempt: an invariant break that must never
+                // be silently absorbed. Clamp at zero so `available` can
+                // never exceed the ledger balance, and warn so the anomaly
+                // is observable in logs (custody-grade accounting rule).
+                tracing::warn!(
+                    "reservation over-release clamped: account {account} asset {asset} \
+                     reserved {cur}, attempted release {delta}"
+                );
+                Decimal::zero()
+            }
+            Ok(v) => v,
+            Err(_) => Decimal::zero(),
+        };
         if next.is_zero() {
             map.remove(&key);
         } else {
@@ -677,7 +691,8 @@ impl AppState {
                     if let Err(e) = self.ledger.lock().unwrap().post(ledger_event) {
                         tracing::error!("ledger post failed for fill: {e}");
                     }
-                    // Release reservations on both sides for the filled qty.
+                    // Release the maker's reservation for the filled qty
+                    // (the resting order reserved exactly this qty).
                     release_fill_reservations(
                         self,
                         market_id,
@@ -688,17 +703,15 @@ impl AppState {
                         price,
                         qty,
                     );
+                    // Taker view refresh only — NO reservation release:
+                    // the taker's filled quantity is settled directly by
+                    // the ledger trade event above, and only the resting
+                    // REMAINDER of a GTC taker order is ever reserved
+                    // (reserved after the fills, in place_order), so a
+                    // release here would over-release and push `available`
+                    // above the ledger balance.
                     if *taker_order_id > 0 {
-                        release_taker_fill_reservations(
-                            self,
-                            market_id,
-                            base,
-                            quote,
-                            *taker_order_id,
-                            *taker_account,
-                            price,
-                            qty,
-                        );
+                        refresh_taker_order_view(self, market_id, *taker_order_id);
                     }
                     // Market data: trade record + candle + ticker inputs.
                     let trade = self.record_trade(market_id, event);
@@ -1163,31 +1176,10 @@ fn release_fill_reservations(
     }
 }
 
-/// Release the taker's reservation for the filled quantity (buy side only;
-/// sell takers never rest quote).
-#[allow(clippy::too_many_arguments)]
-fn release_taker_fill_reservations(
-    state: &AppState,
-    market_id: &str,
-    base: &str,
-    quote: &str,
-    taker_order_id: u64,
-    taker_account: u64,
-    price: &Decimal,
-    qty: &Decimal,
-) {
-    let side = side_of_order(state, market_id, taker_order_id);
-    match side {
-        Some(Side::Ask) => state.release(taker_account, base, qty.clone()),
-        Some(Side::Bid) => {
-            let notional = price
-                .notional(qty)
-                .and_then(|n| n.with_scale(price.scale))
-                .unwrap_or(Decimal::zero());
-            state.release(taker_account, quote, notional);
-        }
-        None => {}
-    }
+/// Keep the taker order's view (filled quantity / status) in sync after
+/// a fill. No reservation release happens here — see the call site for
+/// the accounting rationale.
+fn refresh_taker_order_view(state: &AppState, market_id: &str, taker_order_id: u64) {
     let filled_now = {
         let engines = state.engines.read().unwrap();
         engines
@@ -1214,8 +1206,6 @@ fn release_taker_fill_reservations(
             }
         }
     }
-    let _ = base;
-    let _ = quote;
 }
 
 // ---------------------------------------------------------------------
@@ -1373,5 +1363,283 @@ impl AppState {
             "last_seq": after.last_seq,
             "changes": changes,
         })
+    }
+}
+
+// ---------------------------------------------------------------------
+// Reservation accounting invariants (regression tests).
+//
+// Found during live verification: a fully-filled marketable order never
+// reserves anything (only the RESTING remainder of a GTC order is
+// reserved, after its fills), yet the fill path used to release the
+// taker's "reservation" anyway → reserved went negative → `available`
+// exceeded the ledger balance. These tests pin the invariants:
+//   1. reserved >= 0 always, and available == balance - reserved;
+//   2. a fully-filled taker holds no reservation at all;
+//   3. resting-then-cancelled orders return reservations to exactly 0.
+// ---------------------------------------------------------------------
+#[cfg(test)]
+mod reservation_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    const MARKET: &str = "AAA/BBB";
+
+    fn asset(symbol: &str) -> AssetRecord {
+        AssetRecord {
+            symbol: symbol.into(),
+            code: symbol.into(),
+            issuer: format!("G{symbol}"),
+            chain: "stellar".into(),
+            precision: 7,
+            lifecycle: AssetLifecycle::Public,
+            supply: Decimal::parse("1000000.0000000").unwrap(),
+            holder_count: 1,
+            flags: AssetFlags {
+                auth_revocable: false,
+                auth_clawback: false,
+                issuer_locked: false,
+            },
+            home_domain: String::new(),
+            toml_verified: true,
+            last_refresh_at: 0,
+            evidence_hash: String::new(),
+        }
+    }
+
+    fn account(id: u64, name: &str) -> Account {
+        Account {
+            id,
+            username: name.into(),
+            password_hash: String::new(),
+            tier: AccountTier::Individual,
+            totp_secret: String::new(),
+            jurisdiction: String::new(),
+            status: AccountStatus::Active,
+            role: None,
+        }
+    }
+
+    /// One market (AAA/BBB), two funded individual accounts.
+    fn test_state() -> Arc<AppState> {
+        let state = AppState::new(crate::config::ServerConfig::default());
+
+        let config = MarketConfig {
+            tick_size: Decimal::parse("0.0001000").unwrap(),
+            min_qty: Decimal::parse("0.1000000").unwrap(),
+            min_notional: Decimal::parse("0.1000000").unwrap(),
+            base_scale: 7,
+            quote_scale: 7,
+            status: MarketStatus::Open,
+            fee_schedule: FeeSchedule {
+                schedule_id: 1,
+                maker_bps: 10,
+                taker_bps: 20,
+            },
+        };
+        {
+            let mut registry = state.registry.write().unwrap();
+            registry.assets.insert("AAA".into(), asset("AAA"));
+            registry.assets.insert("BBB".into(), asset("BBB"));
+            registry.markets.insert(
+                MARKET.into(),
+                MarketRecord {
+                    id: MARKET.into(),
+                    base: "AAA".into(),
+                    quote: "BBB".into(),
+                    config: config.clone(),
+                },
+            );
+        }
+        state.engines.write().unwrap().insert(
+            MARKET.to_string(),
+            std::sync::Mutex::new(
+                MatchingCore::new(MARKET.to_string(), config).expect("market config"),
+            ),
+        );
+
+        {
+            let mut accounts = state.accounts.write().unwrap();
+            let mut by_name = state.accounts_by_name.write().unwrap();
+            for (id, name) in [(1u64, "alice"), (2u64, "bob")] {
+                accounts.insert(id, account(id, name));
+                by_name.insert(name.into(), id);
+            }
+        }
+
+        // Fund both accounts through the ledger (custody pairs the credit).
+        let ts = util::epoch_ms();
+        for (acct, pesa, pusd) in [
+            (1u64, "500.0000000", "100.0000000"),
+            (2u64, "200.0000000", "500.0000000"),
+        ] {
+            for (sym, amt) in [("AAA", pesa), ("BBB", pusd)] {
+                let event = ledger::deposit_event(
+                    format!("seed:{acct}:{sym}"),
+                    ts,
+                    acct,
+                    CUSTODY_HOT_ACCOUNT,
+                    sym,
+                    Decimal::parse(amt).unwrap(),
+                );
+                state
+                    .ledger
+                    .lock()
+                    .unwrap()
+                    .post(event)
+                    .expect("seed deposit posts");
+            }
+        }
+        state
+    }
+
+    fn order(side: Side, price: &str, qty: &str, idem: &str) -> PlaceOrder {
+        PlaceOrder {
+            account: 0,
+            side,
+            order_type: OrderType::Limit,
+            tif: TimeInForce::Gtc,
+            post_only: false,
+            price: Some(Decimal::parse(price).unwrap()),
+            qty: Decimal::parse(qty).unwrap(),
+            stp: StpPolicy::default(),
+            idem: idem.into(),
+            ts: 0,
+        }
+    }
+
+    fn reserved_of(state: &AppState, acct: u64, asset: &str) -> Decimal {
+        state.reserved(acct, asset)
+    }
+
+    fn assert_invariants(state: &AppState, acct: u64, asset: &str) {
+        let reserved = reserved_of(state, acct, asset);
+        assert!(
+            !reserved.is_negative(),
+            "reserved went negative for account {acct} {asset}: {reserved} \
+             (available would exceed the ledger balance)"
+        );
+        let balance = state.ledger.lock().unwrap().balance(acct, asset);
+        let available = state.available(acct, asset);
+        assert!(
+            available == balance.checked_sub(&reserved).unwrap_or(Decimal::zero()),
+            "available != balance - reserved for account {acct} {asset}"
+        );
+    }
+
+    #[test]
+    fn fully_filled_taker_never_holds_a_reservation() {
+        let state = test_state();
+        // bob rests an ask; alice takes it fully.
+        state
+            .place_order(2, MARKET, order(Side::Ask, "0.0950000", "50.0000000", "m1"))
+            .expect("resting ask accepted");
+        let out = state
+            .place_order(1, MARKET, order(Side::Bid, "0.0955000", "50.0000000", "t1"))
+            .expect("marketable bid accepted");
+        assert_eq!(out["status"], "filled", "taker should fully fill: {out}");
+
+        // The taker never reserved (nothing rested); the maker's
+        // reservation is fully released by the fill.
+        assert_eq!(reserved_of(&state, 1, "BBB"), Decimal::zero());
+        assert_eq!(reserved_of(&state, 1, "AAA"), Decimal::zero());
+        assert_eq!(reserved_of(&state, 2, "AAA"), Decimal::zero());
+        for acct in [1u64, 2u64] {
+            for asset in ["AAA", "BBB"] {
+                assert_invariants(&state, acct, asset);
+            }
+        }
+        // Settlement actually happened through the ledger.
+        let pesa = state.ledger.lock().unwrap().balance(1, "AAA");
+        assert_eq!(
+            pesa.to_canonical(),
+            "550.0000000",
+            "alice received the base"
+        );
+    }
+
+    #[test]
+    fn resting_remainder_reserved_then_released_on_cancel() {
+        let state = test_state();
+        // bob rests a big ask; alice takes part of it; bob cancels.
+        state
+            .place_order(
+                2,
+                MARKET,
+                order(Side::Ask, "0.0950000", "100.0000000", "m2"),
+            )
+            .expect("resting ask accepted");
+        state
+            .place_order(1, MARKET, order(Side::Bid, "0.0950000", "30.0000000", "t2"))
+            .expect("partial take accepted");
+
+        // bob's remaining 70 base units must be reserved exactly.
+        assert_eq!(
+            reserved_of(&state, 2, "AAA").to_canonical(),
+            "70.0000000",
+            "resting remainder is reserved"
+        );
+        assert_invariants(&state, 2, "AAA");
+
+        let out = state.cancel_order(2, MARKET, 1).expect("cancel accepted");
+        assert_eq!(out["status"], "canceled", "cancel response: {out}");
+        assert_eq!(
+            reserved_of(&state, 2, "AAA"),
+            Decimal::zero(),
+            "cancel returns the reservation to exactly zero"
+        );
+        assert_invariants(&state, 2, "AAA");
+        assert_invariants(&state, 1, "BBB");
+    }
+
+    #[test]
+    fn bid_resting_reservation_uses_limit_price_and_releases_on_fill() {
+        let state = test_state();
+        // alice rests a bid; bob takes it fully.
+        state
+            .place_order(
+                1,
+                MARKET,
+                order(Side::Bid, "0.0900000", "100.0000000", "m3"),
+            )
+            .expect("resting bid accepted");
+        // 100 × 0.09 = 9 quote units reserved for alice.
+        assert_eq!(
+            reserved_of(&state, 1, "BBB"),
+            Decimal::parse("9.0000000").unwrap(),
+            "bid reserves quote notional at its limit price"
+        );
+        state
+            .place_order(
+                2,
+                MARKET,
+                order(Side::Ask, "0.0900000", "100.0000000", "t3"),
+            )
+            .expect("take accepted");
+        assert_eq!(
+            reserved_of(&state, 1, "BBB"),
+            Decimal::zero(),
+            "maker bid fully released on fill"
+        );
+        for acct in [1u64, 2u64] {
+            for asset in ["AAA", "BBB"] {
+                assert_invariants(&state, acct, asset);
+            }
+        }
+    }
+
+    #[test]
+    fn release_saturates_at_zero_instead_of_going_negative() {
+        let state = test_state();
+        // No reservation exists; a buggy release path must not push the
+        // account into negative reserved (which would inflate available
+        // above the ledger balance).
+        state.release(1, "BBB", Decimal::parse("1000.0000000").unwrap());
+        assert_eq!(
+            reserved_of(&state, 1, "BBB"),
+            Decimal::zero(),
+            "over-release clamps at zero"
+        );
+        assert_invariants(&state, 1, "BBB");
     }
 }

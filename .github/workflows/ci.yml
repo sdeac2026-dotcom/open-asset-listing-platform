@@ -90,7 +90,7 @@ jobs:
         run: node tools/e2e_check.mjs
 
   frontend:
-    name: Frontend syntax check
+    name: Frontend syntax + on-chain data check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,4 +103,6 @@ jobs:
             node --check "$f"
           done
       - name: Frontend tooling syntax
-        run: node --check tools/e2e_check.mjs && node --check tools/mm_bot.mjs
+        run: node --check tools/e2e_check.mjs && node --check tools/mm_bot.mjs && node --check tools/e2e_chain.mjs
+      - name: On-chain data mode against public Horizon (read-only)
+        run: node tools/e2e_chain.mjs

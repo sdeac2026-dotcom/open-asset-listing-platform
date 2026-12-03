@@ -352,6 +352,14 @@ body {
   box-shadow: 0 0 8px var(--buy-border);
   animation: pulse-dot 2.2s ease-in-out infinite;
 }
+/* On-chain data mode: live public-network data, no exchange server.
+ * Accent blue distinguishes it from the green server-live state. */
+.conn-status.chain { color: var(--accent-strong); border-color: var(--accent); }
+.conn-status.chain::before {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  animation: pulse-dot 2.2s ease-in-out infinite;
+}
 .conn-status.offline { color: var(--sell-strong); border-color: var(--sell-border); }
 .conn-status.offline::before { background: var(--sell); }
 

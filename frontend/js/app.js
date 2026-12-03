@@ -56,29 +56,38 @@
   // ------------------------------------------------------------------
   function setConn(s) {
     var el = $('#conn-status');
-    el.textContent = s;
-    el.classList.toggle('live', s === 'live');
+    var isChain = s === 'chain';
+    el.textContent = isChain ? 'on-chain' : s;
+    el.title = isChain
+      ? 'Live market data read directly from the public Stellar network (Horizon). Read-only: trading, sign-in and wallet actions need the platform server.'
+      : '';
+    el.classList.toggle('live', s === 'live' || isChain);
+    el.classList.toggle('chain', isChain);
     el.classList.toggle('offline', s === 'offline');
     var right = $('#status-right');
     var base = window.OALPApi.apiBase();
-    if (s === 'offline') {
+    if (isChain) {
+      right.textContent = 'Live data · Stellar network (read-only). No exchange server connected — press Backend to add one.';
+    } else if (s === 'offline') {
       right.textContent = base ? 'Backend: ' + base
         : 'No backend configured — click Backend to connect.';
     } else if (s === 'live') {
       right.textContent = base ? 'Backend: ' + base : 'Same-origin backend.';
     }
     // REST fallback: when the stream is down, keep real data on screen by
-    // polling the public REST endpoints (depth / trades) directly.
+    // polling the public REST endpoints (depth / trades) directly. In
+    // on-chain mode the poll reads Horizon (public API) — slower cadence.
     state.wsLive = (s === 'live');
     if (!state.wsLive) startRestFallback(); else stopRestFallback();
   }
 
   function startRestFallback() {
     if (state.restTimer) return;
+    var chain = window.OALPApi.mode === 'chain';
     state.restTimer = setInterval(function () {
       loadBookRest();
       loadTrades();
-    }, 2500);
+    }, chain ? 7000 : 2500);
     loadBookRest();
     loadTrades();
   }
@@ -116,9 +125,27 @@
   }
 
   $('#login-btn').addEventListener('click', function () {
+    refreshLoginHint();
     $('#login-modal').showModal();
     $('#login-user').focus();
   });
+
+  // In on-chain data mode (no server) the sign-in form explains itself:
+  // accounts exist on the exchange server only, and lists the development
+  // seed credentials that work once a server is running (config/seed.json,
+  // README → Quickstart). Rotation before staging is documented there.
+  function refreshLoginHint() {
+    var hint = $('#login-hint');
+    if (!hint) return;
+    if (window.OALPApi.mode !== 'chain') { hint.hidden = true; return; }
+    hint.hidden = false;
+    hint.textContent = 'No exchange server is connected, so accounts cannot sign in yet ' +
+      '(this screen shows live on-chain market data). Development seed accounts — ' +
+      'trader / trader-dev-pass (individual), makerbot / maker-dev-pass (institutional), ' +
+      'root / root-dev-pass (superadmin) — become signable the moment a server runs: ' +
+      '“cargo run -p server” or Docker (README → Quickstart), then press Backend above. ' +
+      'Rotate all seed passwords before staging.';
+  }
   $('#login-cancel').addEventListener('click', function () {
     $('#login-modal').close();
   });
@@ -196,7 +223,17 @@
   // Fill ticker cards with a last price immediately from REST (the WS
   // ticker stream overwrites within a second when connected). Data on
   // screen without waiting for the stream; markets without history say
-  // so instead of showing a bare dash.
+  // so instead of showing a bare dash. On-chain mode also carries 24h
+  // volume / trade-count stats from the same response, and sparse
+  // markets show when their last trade actually happened.
+  function timeAgo(ts) {
+    var s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (s < 60) return s + 's ago';
+    if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+    return Math.floor(s / 86400) + 'd ago';
+  }
+
   function bootstrapTickers() {
     (state.markets || []).forEach(function (m) {
       window.OALPApi.trades(m.id).then(function (data) {
@@ -205,11 +242,26 @@
         if (!card) return;
         if (!list.length) {
           var meta = card.querySelector('.t-meta');
-          if (meta && !meta.textContent) meta.textContent = 'no trades yet';
+          if (meta && !meta.textContent) meta.textContent = 'no trades yet' +
+            (window.OALPApi.mode === 'chain' ? ' on-chain' : '');
           return;
         }
         var last = list[list.length - 1];
-        updateTickerCard(m.id, { last: last.price, volume_base: null, trades: null });
+        var stats = data && data.stats;
+        var t = { last: last.price, volume_base: null, trades: null };
+        if (stats) {
+          if (Number(stats.trades24h) > 0) {
+            t.volume_base = stats.volume24h_base;
+            t.trades = stats.trades24h + (stats.truncated ? '+' : '');
+          } else {
+            // Quiet last 24h: say when the market last traded instead of
+            // reading like a dead feed.
+            t.quiet = true;
+            var meta2 = card.querySelector('.t-meta');
+            if (meta2) meta2.textContent = 'last trade ' + timeAgo(last.ts);
+          }
+        }
+        updateTickerCard(m.id, t);
       }).catch(function () { /* no trades yet */ });
     });
   }
@@ -375,6 +427,13 @@
         state.bookSeq = seq;
         $('#book-seq').textContent = 'seq ' + seq + (state.wsLive ? '' : ' (rest)');
         renderBook();
+        // Spread from the adopted snapshot (chain mode has no ticker
+        // stream to maintain it; backend REST fallback benefits too).
+        var b = state.book.bids[0], a = state.book.asks[0];
+        if (b || a) {
+          $('#book-spread').textContent =
+            (b ? trim(b.price) : '—') + ' / ' + (a ? trim(a.price) : '—');
+        }
       }
     } catch (e) { /* market may not exist or server offline */ }
   }
@@ -433,6 +492,14 @@
       var data = await window.OALPApi.trades(state.market);
       var list = $('#trades');
       list.innerHTML = '';
+      if (!(data.trades || []).length) {
+        var p = document.createElement('p');
+        p.className = 'empty';
+        p.textContent = 'No trades yet' +
+          (window.OALPApi.mode === 'chain' ? ' on-chain for this market.' : '.');
+        list.appendChild(p);
+        return;
+      }
       (data.trades || []).slice(-40).forEach(function (t) {
         list.appendChild(tradeRow(t));
       });
@@ -485,7 +552,9 @@
         };
       });
       state.chart.setCandles(candles);
+      return candles.length;
     } catch (e) { /* empty market */ }
+    return 0;
   }
 
   function num(v) { return v === null || v === undefined ? null : Number(v); }
@@ -514,8 +583,10 @@
     lastEl.textContent = t.last || '—';
     card.classList.toggle('up', t.last !== null && prev !== null && Number(t.last) >= prev);
     card.classList.toggle('down', t.last !== null && prev !== null && Number(t.last) < prev);
-    card.querySelector('.t-meta').textContent =
-      'V ' + (t.volume_base || '0') + ' · ' + (t.trades || 0) + ' trades';
+    if (!t.quiet) {
+      card.querySelector('.t-meta').textContent =
+        'V ' + (t.volume_base || '0') + ' · ' + (t.trades || 0) + ' trades';
+    }
   }
 
   // ------------------------------------------------------------------
@@ -1077,6 +1148,16 @@
   function initAdmin() {
     if (adminInitialised) return;
     adminInitialised = true;
+    // On-chain mode: the console form explains why sign-in needs a server
+    // and which seeded role accounts exist (config/seed.json).
+    var aHint = $('#admin-hint');
+    if (aHint && window.OALPApi.mode === 'chain') {
+      aHint.hidden = false;
+      aHint.textContent = 'Administrator accounts live on the exchange server (none is ' +
+        'connected — this browser is in on-chain data mode). Seeded roles once a server ' +
+        'runs: listing1/listing2 (listing officers), compliance, treasury, ' +
+        'root (superadmin) — passwords in README → Quickstart.';
+    }
     $$('.admin-tabs .nav-btn').forEach(function (b) {
       b.addEventListener('click', function () {
         $$('.admin-tabs .nav-btn').forEach(function (x) { x.classList.remove('active'); });
@@ -1304,10 +1385,62 @@
   // ------------------------------------------------------------------
   // Boot
   // ------------------------------------------------------------------
+  // In on-chain mode the sparse per-market history decides the starting
+  // candle interval: climb the ladder until a chart is actually visible.
+  var INTERVAL_LADDER = ['1m', '5m', '15m', '1h', '1d'];
+  async function autoInterval() {
+    for (var i = 0; i < INTERVAL_LADDER.length; i++) {
+      var n = await loadCandles();
+      if (n >= 8) return;
+      var next = INTERVAL_LADDER[i + 1];
+      if (!next) return;
+      state.interval = next;
+      $$('.iv-btn').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-interval') === next);
+      });
+    }
+  }
+
   async function boot() {
     state.chart = new window.OALPChart($('#chart'));
     refreshSessionUi();
     setConn('connecting');
+
+    // Resolve the data source first: platform server if one answers, live
+    // on-chain data (public Horizon) otherwise. Never a blank terminal.
+    await window.OALPApi.detect();
+    refreshLoginHint();
+
+    if (window.OALPApi.mode === 'chain') {
+      // On-chain data mode: no server → no WS stream. Real books, trades,
+      // candles and tickers arrive from Horizon on a poll; status reads
+      // “on-chain”. Sign-in / trading keep their server-required error.
+      try {
+        await loadMarkets();
+        setConn('chain');
+        loadTrades();
+        loadOrders();
+        loadBalances();
+        autoInterval();
+        $('#status-left').textContent = 'Live on-chain data (Stellar). Connect a backend to trade.';
+      } catch (e) {
+        setConn('offline');
+        $('#status-left').textContent = 'On-chain data unavailable: ' + e.message;
+      }
+      // Keep the tape and tickers fresh from the public API.
+      setInterval(bootstrapTickers, 20000);
+      setInterval(loadCandles, 60000);
+      // If a backend appears later (user starts the server), switch to it.
+      setInterval(async function () {
+        var m = await window.OALPApi.detect();
+        if (m === 'backend') {
+          $('#status-left').textContent = 'Exchange server detected — reconnecting…';
+          setTimeout(function () { location.reload(); }, 1200);
+        }
+      }, 60000);
+      return;
+    }
+
     try {
       await loadMarkets();
       connectStream();

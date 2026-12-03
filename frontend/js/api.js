@@ -1,7 +1,20 @@
 /** REST API client with session handling. All monetary values are exact
- * decimal strings; all mutating trading calls carry idempotency keys. */
+ * decimal strings; all mutating trading calls carry idempotency keys.
+ *
+ * Data source routing: the platform SERVER is authoritative when one is
+ * reachable (same-origin or a configured Backend URL). When it is not —
+ * e.g. the interface is opened from GitHub Pages or a plain static host —
+ * the client switches to ON-CHAIN data mode and serves public market
+ * data (books, trades, candles, asset facts) straight from the public
+ * Stellar Horizon API via js/chain.js, so the terminal is never empty.
+ * Sign-in, trading, wallet and admin actions always require the server
+ * and fail with a clear explanation in on-chain mode. */
 (function () {
   'use strict';
+
+  // 'backend' (server reachable) or 'chain' (server absent, live on-chain
+  // data). Resolved once at boot by detect() and re-checked periodically.
+  var mode = 'backend';
 
   var session = {
     token: null,
@@ -54,6 +67,37 @@
     } catch (e) { /* storage unavailable */ }
   }
 
+  // Probe the backend with a short timeout. Non-2xx (e.g. a static host
+  // answering 404 for /healthz) or a network error means: no server →
+  // on-chain data mode. Never throws.
+  async function detect() {
+    var base = apiBase();
+    try {
+      var ctrl = new AbortController();
+      var t = setTimeout(function () { try { ctrl.abort(); } catch (e) { /* ignore */ } }, 2500);
+      var resp = await fetch(base + '/healthz', { signal: ctrl.signal, method: 'GET' });
+      clearTimeout(t);
+      mode = resp.ok ? 'backend' : 'chain';
+    } catch (e) {
+      mode = 'chain';
+    }
+    if (mode === 'chain' && typeof window !== 'undefined' && !window.OALPChain) {
+      // chain.js missing (unusual deployment) — behave like before.
+      mode = 'backend';
+    }
+    return mode;
+  }
+
+  function chainOr(what) {
+    if (mode !== 'chain') return null;
+    var err = new Error('No exchange server is connected. This screen is showing live ' +
+      'on-chain market data (read-only). ' + what + ' runs on the platform server — ' +
+      'start it (README → “Quickstart” / “Hosting the backend”) and press the Backend ' +
+      'button in the top bar to connect this browser.');
+    err.code = 'server_required';
+    throw err;
+  }
+
   function authHeaders(extra) {
     var h = extra || {};
     if (session.token) h['Authorization'] = 'Bearer ' + session.token;
@@ -104,18 +148,42 @@
     get session() { return session; },
     apiBase: apiBase,
     setApiBase: setApiBase,
+    get mode() { return mode; },
+    detect: detect,
 
-    // ---- public market data ----
-    markets: function () { return request('GET', '/v1/markets'); },
-    assets: function () { return request('GET', '/v1/assets'); },
-    depth: function (market) { return request('GET', '/v1/markets/' + encodeURIComponent(market) + '/depth?level=25'); },
-    trades: function (market) { return request('GET', '/v1/markets/' + encodeURIComponent(market) + '/trades?limit=50'); },
-    candles: function (market, interval) { return request('GET', '/v1/markets/' + encodeURIComponent(market) + '/candles?interval=' + interval + '&limit=200'); },
-    transparency: function () { return request('GET', '/v1/transparency'); },
-    reconciliation: function () { return request('GET', '/v1/transparency/reconciliation'); },
+    // ---- public market data (server, or live on-chain without one) ----
+    markets: function () {
+      if (mode === 'chain') return window.OALPChain.markets();
+      return request('GET', '/v1/markets');
+    },
+    assets: function () {
+      if (mode === 'chain') return window.OALPChain.assets();
+      return request('GET', '/v1/assets');
+    },
+    depth: function (market) {
+      if (mode === 'chain') return window.OALPChain.depth(market);
+      return request('GET', '/v1/markets/' + encodeURIComponent(market) + '/depth?level=25');
+    },
+    trades: function (market) {
+      if (mode === 'chain') return window.OALPChain.trades(market);
+      return request('GET', '/v1/markets/' + encodeURIComponent(market) + '/trades?limit=50');
+    },
+    candles: function (market, interval) {
+      if (mode === 'chain') return window.OALPChain.candles(market, interval);
+      return request('GET', '/v1/markets/' + encodeURIComponent(market) + '/candles?interval=' + interval + '&limit=200');
+    },
+    transparency: function () {
+      if (mode === 'chain') return window.OALPChain.transparency();
+      return request('GET', '/v1/transparency');
+    },
+    reconciliation: function () {
+      if (mode === 'chain') return window.OALPChain.reconciliation();
+      return request('GET', '/v1/transparency/reconciliation');
+    },
 
-    // ---- auth ----
+    // ---- auth (server only) ----
     login: async function (username, password) {
+      chainOr('Sign-in');
       var data = await request('POST', '/v1/auth/login', { username: username, password: password });
       session.token = data.session_token;
       session.username = username;
@@ -133,8 +201,9 @@
     balances: function () { return request('GET', '/v1/balances'); },
     orders: function () { return request('GET', '/v1/orders?limit=200'); },
 
-    // ---- trading ----
+    // ---- trading (server only) ----
     placeOrder: function (market, params) {
+      chainOr('Order placement');
       var body = {
         market: market,
         side: params.side,
@@ -151,9 +220,13 @@
       return request('DELETE', '/v1/orders/' + encodeURIComponent(market + '-' + orderId));
     },
 
-    // ---- wallet: transfers, withdrawals, 2FA (FR-W, FR-A4) ----
-    transfers: function () { return request('GET', '/v1/transfers'); },
+    // ---- wallet: transfers, withdrawals, 2FA (FR-W, FR-A4; server only) ----
+    transfers: function () {
+      chainOr('Transfer history');
+      return request('GET', '/v1/transfers');
+    },
     withdraw: function (payload) {
+      chainOr('Withdrawals');
       var body = {
         asset: payload.asset,
         amount: payload.amount,
@@ -164,9 +237,12 @@
       };
       return request('POST', '/v1/withdrawals', body);
     },
-    totpEnroll: function () { return request('POST', '/v1/auth/totp/enroll', {}); },
+    totpEnroll: function () {
+      chainOr('2FA enrollment');
+      return request('POST', '/v1/auth/totp/enroll', {});
+    },
 
-    // ---- admin ----
+    // ---- admin (server only) ----
     adminLogin: function (username, password) { return this.login(username, password); },
     listings: function () { return request('GET', '/admin/listings'); },
     listingApply: function (payload) { return request('POST', '/admin/listings/apply', payload); },
@@ -182,6 +258,13 @@
     scheduleFee: function (payload) { return request('POST', '/admin/fee-schedules', payload); },
 
     // ---- health ----
-    health: function () { return request('GET', '/healthz'); }
+    health: function () {
+      if (mode === 'chain') {
+        return window.OALPChain.healthy().then(function (h) {
+          return { status: h.ok ? 'ok' : 'down', source: 'horizon', ledger: h.ledger || null };
+        });
+      }
+      return request('GET', '/healthz');
+    }
   };
 })();

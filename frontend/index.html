@@ -228,6 +228,7 @@
       <header class="panel-head"><h2>Console</h2><span id="admin-identity" class="hint"></span></header>
       <div id="admin-login" class="admin-login">
         <p class="hint">Sign in with an administrator account. Every action is audit-logged (FR-M3).</p>
+        <p class="hint" id="admin-hint" hidden></p>
         <form id="admin-login-form" autocomplete="off">
           <label class="field"><span>Username</span><input id="admin-user" required></label>
           <label class="field"><span>Password</span><input id="admin-pass" type="password" required></label>
@@ -307,6 +308,7 @@
         <button type="submit" class="btn btn-primary">Sign in</button>
       </div>
       <p class="form-msg" id="login-msg" role="status"></p>
+      <p class="hint" id="login-hint" hidden></p>
       <p class="hint">Sessions are revocable; 2FA (TOTP) is required for withdrawals and API keys.</p>
     </form>
   </dialog>
@@ -386,6 +388,7 @@
   <script src="js/i18n.js"></script>
   <script src="js/theme.js"></script>
   <script src="js/autofit.js"></script>
+  <script src="js/chain.js"></script>
   <script src="js/api.js"></script>
   <script src="js/ws.js"></script>
   <script src="js/chart.js"></script>
