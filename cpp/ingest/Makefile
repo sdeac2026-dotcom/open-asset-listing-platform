@@ -20,10 +20,13 @@ test: test_sep
 	./test_sep
 
 # End-to-end check against a local Node SSE server (plain HTTP).
+# The readiness probe removes the start-up race: loaded CI runners
+# sometimes needed more than a fixed `sleep 1` for the fixture server.
 check: horizon_watch
 	node tests/sse_server.js & \
 	SERVER_PID=$$!; \
-	sleep 1; \
+	node tests/wait_for_server.mjs || \
+		{ echo "fixture server did not start"; kill $$SERVER_PID 2>/dev/null; exit 1; }; \
 	./horizon_watch --insecure --host 127.0.0.1 --port 8791 \
 		--account GHCUSTOMERWALLET0000000000000000000000000000000 > /tmp/watch_out.jsonl; \
 	kill $$SERVER_PID 2>/dev/null; \
