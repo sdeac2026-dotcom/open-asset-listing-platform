@@ -6,10 +6,10 @@
 use crate::state::{AppState, TickerView};
 use crate::util;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use futures_util::{SinkExt, StreamExt};
-use futures_util::stream::SplitSink;
 use axum::extract::{Query, State};
 use axum::response::Response;
+use futures_util::stream::SplitSink;
+use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -33,7 +33,12 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, token: Option<St
     // Resolve the account for private channels (best-effort at connect).
     let account_id = token.as_deref().and_then(|t| {
         let session = state.sessions.get(t)?;
-        state.accounts_by_name.read().unwrap().get(&session.username).copied()
+        state
+            .accounts_by_name
+            .read()
+            .unwrap()
+            .get(&session.username)
+            .copied()
     });
     let (mut sender, mut receiver) = socket.split();
     let mut hub_rx = state.hub.subscribe();
@@ -106,13 +111,21 @@ async fn handle_client_message(
     text: &str,
 ) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        let _ = sender.send(Message::Text(
-            serde_json::json!({ "type": "error", "error": "unparseable_message" }).to_string().into(),
-        )).await;
+        let _ = sender
+            .send(Message::Text(
+                serde_json::json!({ "type": "error", "error": "unparseable_message" })
+                    .to_string()
+                    .into(),
+            ))
+            .await;
         return;
     };
     let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
-    let channel = value.get("channel").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let channel = value
+        .get("channel")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     match op {
         "subscribe" => {
             // Private channel authorization: the connection must hold a
@@ -166,20 +179,32 @@ async fn handle_client_message(
                     ))
                     .await;
             }
-            let _ = sender.send(Message::Text(
-                serde_json::json!({ "type": "subscribed", "channel": channel }).to_string().into(),
-            )).await;
+            let _ = sender
+                .send(Message::Text(
+                    serde_json::json!({ "type": "subscribed", "channel": channel })
+                        .to_string()
+                        .into(),
+                ))
+                .await;
         }
         "unsubscribe" => {
             subscriptions.remove(&channel);
-            let _ = sender.send(Message::Text(
-                serde_json::json!({ "type": "unsubscribed", "channel": channel }).to_string().into(),
-            )).await;
+            let _ = sender
+                .send(Message::Text(
+                    serde_json::json!({ "type": "unsubscribed", "channel": channel })
+                        .to_string()
+                        .into(),
+                ))
+                .await;
         }
         _ => {
-            let _ = sender.send(Message::Text(
-                serde_json::json!({ "type": "error", "error": "unknown_op" }).to_string().into(),
-            )).await;
+            let _ = sender
+                .send(Message::Text(
+                    serde_json::json!({ "type": "error", "error": "unknown_op" })
+                        .to_string()
+                        .into(),
+                ))
+                .await;
         }
     }
 }
@@ -189,14 +214,24 @@ pub async fn ticker_task(state: Arc<AppState>) {
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
     loop {
         interval.tick().await;
-        let markets: Vec<String> = state.registry.read().unwrap().markets.keys().cloned().collect();
+        let markets: Vec<String> = state
+            .registry
+            .read()
+            .unwrap()
+            .markets
+            .keys()
+            .cloned()
+            .collect();
         for market in markets {
             let (best_bid, best_ask) = {
                 let engines = state.engines.read().unwrap();
                 match engines.get(&market) {
                     Some(engine) => {
                         let core = engine.lock().unwrap();
-                        (core.best_price(engine::Side::Bid), core.best_price(engine::Side::Ask))
+                        (
+                            core.best_price(engine::Side::Bid),
+                            core.best_price(engine::Side::Ask),
+                        )
                     }
                     None => (None, None),
                 }
@@ -204,9 +239,9 @@ pub async fn ticker_task(state: Arc<AppState>) {
             let ticker = {
                 let mut md = state.market_data.lock().unwrap();
                 let trades = md.trades.get(&market);
-                let last = trades.and_then(|t| t.back()).map(|t| {
-                    (Decimal_from(&t.price), t.qty.clone(), t.trade_id, t.ts)
-                });
+                let last = trades
+                    .and_then(|t| t.back())
+                    .map(|t| (Decimal_from(&t.price), t.qty.clone(), t.trade_id, t.ts));
                 let open = md.open_price.get(&market).cloned().flatten();
                 let mut high = None;
                 let mut low = None;
@@ -225,11 +260,13 @@ pub async fn ticker_task(state: Arc<AppState>) {
                             Some(l) if l <= p => l,
                             _ => p,
                         });
-                        volume = volume
-                            .checked_add(&Decimal_from(&t.qty))
-                            .unwrap_or(volume);
+                        volume = volume.checked_add(&Decimal_from(&t.qty)).unwrap_or(volume);
                         quote_volume = quote_volume
-                            .checked_add(&Decimal_from(&t.price).checked_mul(&Decimal_from(&t.qty)).unwrap_or(engine::Decimal::zero()))
+                            .checked_add(
+                                &Decimal_from(&t.price)
+                                    .checked_mul(&Decimal_from(&t.qty))
+                                    .unwrap_or(engine::Decimal::zero()),
+                            )
                             .unwrap_or(quote_volume);
                         count += 1;
                     }
@@ -338,7 +375,14 @@ pub async fn reconciliation_task(state: Arc<AppState>) {
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
     loop {
         interval.tick().await;
-        let assets: Vec<String> = state.registry.read().unwrap().assets.keys().cloned().collect();
+        let assets: Vec<String> = state
+            .registry
+            .read()
+            .unwrap()
+            .assets
+            .keys()
+            .cloned()
+            .collect();
         let mut summary = Vec::new();
         for asset in assets {
             let expected = {
@@ -370,7 +414,11 @@ pub async fn reconciliation_task(state: Arc<AppState>) {
         }
         let open_breaks = {
             let ledger = state.ledger.lock().unwrap();
-            ledger.breaks().iter().filter(|b| b.status == ledger::BreakStatus::Open).count()
+            ledger
+                .breaks()
+                .iter()
+                .filter(|b| b.status == ledger::BreakStatus::Open)
+                .count()
         };
         let report = serde_json::json!({
             "status": if open_breaks == 0 { "clean" } else { "breaks" },
@@ -388,7 +436,14 @@ pub async fn hot_wallet_monitor(state: Arc<AppState>) {
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
     loop {
         interval.tick().await;
-        let assets: Vec<String> = state.registry.read().unwrap().assets.keys().cloned().collect();
+        let assets: Vec<String> = state
+            .registry
+            .read()
+            .unwrap()
+            .assets
+            .keys()
+            .cloned()
+            .collect();
         for asset in assets {
             // FR-W4 bounds the ON-CHAIN hot wallet holdings (reported by
             // settlement adapters) against platform-tracked value; cold
@@ -422,7 +477,10 @@ pub async fn hot_wallet_monitor(state: Arc<AppState>) {
                     "hot wallet ratio {ratio:.3} for {asset} exceeds {:.3}; gating withdrawals",
                     state.config.hot_wallet_max_ratio
                 );
-                if !state.withdrawals_gated.load(std::sync::atomic::Ordering::SeqCst) {
+                if !state
+                    .withdrawals_gated
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
                     state
                         .withdrawals_gated
                         .store(true, std::sync::atomic::Ordering::SeqCst);

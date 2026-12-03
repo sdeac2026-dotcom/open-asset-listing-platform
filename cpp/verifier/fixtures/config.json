@@ -1,0 +1,1 @@
+{"tick_size":"0.0001000","min_qty":"0.5000000","min_notional":"0.1000000","base_scale":7,"quote_scale":7,"status":"open","fee_schedule":{"schedule_id":1,"maker_bps":10,"taker_bps":20}}

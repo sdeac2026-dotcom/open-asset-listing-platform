@@ -7,7 +7,10 @@
 //! asserts byte equality (FR-T10, Gate G2 evidence).
 
 use crate::decimal::Decimal;
-use crate::types::{AccountId, CancelReason, MarketConfig, MarketStatus, OrderId, OrderType, RejectReason, Side, TimeInForce, StpPolicy};
+use crate::types::{
+    AccountId, CancelReason, MarketConfig, MarketStatus, OrderId, OrderType, RejectReason, Side,
+    StpPolicy, TimeInForce,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

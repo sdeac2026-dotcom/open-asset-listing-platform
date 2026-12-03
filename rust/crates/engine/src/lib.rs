@@ -27,6 +27,6 @@ pub use events::{BookSnapshot, DepthLevel, Event};
 pub use replay::{replay_command_log, replay_commands};
 pub use types::{
     AccountId, CancelError, CancelReason, Command, FeeSchedule, MarketConfig, MarketStatus, Order,
-    OrderId, OrderStatus, OrderType, PlaceOrder, RejectReason, Side, SubmitOutcome, TimeInForce,
-    StpPolicy,
+    OrderId, OrderStatus, OrderType, PlaceOrder, RejectReason, Side, StpPolicy, SubmitOutcome,
+    TimeInForce,
 };

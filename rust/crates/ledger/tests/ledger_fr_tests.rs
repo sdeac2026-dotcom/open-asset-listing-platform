@@ -16,7 +16,14 @@ fn dec(s: &str) -> Decimal {
 #[test]
 fn fr_r1_append_only_and_no_duplicate_effects() {
     let mut l = Ledger::new();
-    let ev = deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("100.0000000"));
+    let ev = deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("100.0000000"),
+    );
     let r1 = l.post(ev.clone()).unwrap();
     assert!(!r1.duplicate);
     assert_eq!(r1.entry_ids.len(), 2);
@@ -36,8 +43,20 @@ fn fr_r1_unbalanced_events_are_refused() {
         kind: EventKind::Trade,
         ts: 1,
         legs: vec![
-            Leg { account: USER_A, asset: "QUOTE".into(), amount: dec("5.0000000"), reason: "x".into(), allow_negative: false },
-            Leg { account: USER_B, asset: "QUOTE".into(), amount: dec("-4.0000000"), reason: "x".into(), allow_negative: false },
+            Leg {
+                account: USER_A,
+                asset: "QUOTE".into(),
+                amount: dec("5.0000000"),
+                reason: "x".into(),
+                allow_negative: false,
+            },
+            Leg {
+                account: USER_B,
+                asset: "QUOTE".into(),
+                amount: dec("-4.0000000"),
+                reason: "x".into(),
+                allow_negative: false,
+            },
         ],
     };
     let err = l.post(bad).unwrap_err();
@@ -48,7 +67,16 @@ fn fr_r1_unbalanced_events_are_refused() {
 #[test]
 fn fr_r1_negative_user_balances_are_refused() {
     let mut l = Ledger::new();
-    let ev = withdrawal_event("wd-1".into(), 1, USER_A, CUSTODY, TREASURY, "QUOTE", dec("10.0000000"), dec("0.5000000"));
+    let ev = withdrawal_event(
+        "wd-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        TREASURY,
+        "QUOTE",
+        dec("10.0000000"),
+        dec("0.5000000"),
+    );
     let err = l.post(ev).unwrap_err();
     assert_eq!(err.code, "negative_balance");
 }
@@ -56,11 +84,32 @@ fn fr_r1_negative_user_balances_are_refused() {
 #[test]
 fn fr_r2_balances_equal_sum_of_entries_and_checksum_detects_change() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_B, CUSTODY, "BASE", dec("50.0000000"))).unwrap();
-    l.post(deposit_event("dep-2".into(), 2, USER_A, CUSTODY, "QUOTE", dec("9.5000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_B,
+        CUSTODY,
+        "BASE",
+        dec("50.0000000"),
+    ))
+    .unwrap();
+    l.post(deposit_event(
+        "dep-2".into(),
+        2,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("9.5000000"),
+    ))
+    .unwrap();
     let trade = trade_event(
-        "tr-1".into(), 3, USER_A, USER_B, TREASURY,
-        "BASE", "QUOTE",
+        "tr-1".into(),
+        3,
+        USER_A,
+        USER_B,
+        TREASURY,
+        "BASE",
+        "QUOTE",
         dec("10.0000000"),
         dec("0.9500000"),
         dec("0.0019000"),
@@ -84,7 +133,15 @@ fn fr_r2_balances_equal_sum_of_entries_and_checksum_detects_change() {
 #[test]
 fn fr_r2_induced_imbalance_is_detected() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("100.0000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("100.0000000"),
+    ))
+    .unwrap();
     let mut entries: Vec<LedgerEntry> = l.entries().to_vec();
     // Tamper: change the user's credit amount without resealing.
     entries[0].amount = dec("101.0000000");
@@ -95,8 +152,24 @@ fn fr_r2_induced_imbalance_is_detected() {
 #[test]
 fn fr_r3_chain_broken_is_detected() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("1.0000000"))).unwrap();
-    l.post(deposit_event("dep-2".into(), 2, USER_B, CUSTODY, "QUOTE", dec("2.0000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("1.0000000"),
+    ))
+    .unwrap();
+    l.post(deposit_event(
+        "dep-2".into(),
+        2,
+        USER_B,
+        CUSTODY,
+        "QUOTE",
+        dec("2.0000000"),
+    ))
+    .unwrap();
     let mut entries: Vec<LedgerEntry> = l.entries().to_vec();
     entries.swap(0, 1);
     let err = Ledger::from_entries(entries).unwrap_err();
@@ -106,7 +179,15 @@ fn fr_r3_chain_broken_is_detected() {
 #[test]
 fn fr_r3_seeded_discrepancy_files_a_break() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("1000.0000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("1000.0000000"),
+    ))
+    .unwrap();
     let expected = dec("-1000.0000000");
     let actual = dec("-999.0000000");
     let break_id = l.reconcile_scope("custody:hot:QUOTE", expected, actual, 10);
@@ -115,7 +196,12 @@ fn fr_r3_seeded_discrepancy_files_a_break() {
     assert_eq!(b.severity, BreakSeverity::High); // 1 full unit is High by policy
     assert_eq!(b.status, BreakStatus::Open);
     assert_eq!(b.delta.to_canonical(), "-1.0000000"); // expected minus actual
-    let none = l.reconcile_scope("custody:cold:QUOTE", dec("-500.0000000"), dec("-500.0000000"), 11);
+    let none = l.reconcile_scope(
+        "custody:cold:QUOTE",
+        dec("-500.0000000"),
+        dec("-500.0000000"),
+        11,
+    );
     assert!(none.is_none());
 }
 
@@ -125,7 +211,8 @@ fn fr_r4_break_lifecycle_end_to_end() {
     let id = l
         .reconcile_scope("custody:hot:BASE", dec("1.0000000"), dec("0.0000000"), 1)
         .unwrap();
-    l.update_break(id, BreakStatus::Investigating, "compliance.officer", None).unwrap();
+    l.update_break(id, BreakStatus::Investigating, "compliance.officer", None)
+        .unwrap();
     l.update_break(
         id,
         BreakStatus::Resolved,
@@ -135,15 +222,35 @@ fn fr_r4_break_lifecycle_end_to_end() {
     .unwrap();
     assert_eq!(l.breaks()[0].status, BreakStatus::Resolved);
     assert!(l.breaks()[0].resolution.is_some());
-    let err = l.update_break(id, BreakStatus::Investigating, "ops", None).unwrap_err();
+    let err = l
+        .update_break(id, BreakStatus::Investigating, "ops", None)
+        .unwrap_err();
     assert_eq!(err.code, "invalid_break_transition");
 }
 
 #[test]
 fn fr_r5_day_close_is_immutable_and_unique() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("100.0000000"))).unwrap();
-    l.post(withdrawal_event("wd-1".into(), 2, USER_A, CUSTODY, TREASURY, "QUOTE", dec("10.0000000"), dec("0.1000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("100.0000000"),
+    ))
+    .unwrap();
+    l.post(withdrawal_event(
+        "wd-1".into(),
+        2,
+        USER_A,
+        CUSTODY,
+        TREASURY,
+        "QUOTE",
+        dec("10.0000000"),
+        dec("0.1000000"),
+    ))
+    .unwrap();
     let close = l.close_day("2026-12-03").unwrap();
     assert_eq!(close.day, "2026-12-03");
     assert_eq!(close.close_hash.len(), 64);
@@ -161,14 +268,35 @@ fn fr_r5_day_close_is_immutable_and_unique() {
 #[test]
 fn fr_r6_correction_nets_without_altering_history() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("100.0000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("100.0000000"),
+    ))
+    .unwrap();
     let before_entries = l.entries().len();
     let before_hash = l.chain_head().to_string();
     let correction = adjustment_event(
-        "adj-1".into(), 2,
+        "adj-1".into(),
+        2,
         vec![
-            Leg { account: USER_A, asset: "QUOTE".into(), amount: dec("-1.0000000"), reason: "correction:dep-1".into(), allow_negative: false },
-            Leg { account: CUSTODY, asset: "QUOTE".into(), amount: dec("1.0000000"), reason: "correction:dep-1".into(), allow_negative: true },
+            Leg {
+                account: USER_A,
+                asset: "QUOTE".into(),
+                amount: dec("-1.0000000"),
+                reason: "correction:dep-1".into(),
+                allow_negative: false,
+            },
+            Leg {
+                account: CUSTODY,
+                asset: "QUOTE".into(),
+                amount: dec("1.0000000"),
+                reason: "correction:dep-1".into(),
+                allow_negative: true,
+            },
         ],
     );
     l.post(correction).unwrap();
@@ -181,8 +309,26 @@ fn fr_r6_correction_nets_without_altering_history() {
 #[test]
 fn fr_w9_withdrawal_fee_is_an_explicit_ledger_line() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "QUOTE", dec("100.0000000"))).unwrap();
-    l.post(withdrawal_event("wd-1".into(), 2, USER_A, CUSTODY, TREASURY, "QUOTE", dec("10.0000000"), dec("0.1000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "QUOTE",
+        dec("100.0000000"),
+    ))
+    .unwrap();
+    l.post(withdrawal_event(
+        "wd-1".into(),
+        2,
+        USER_A,
+        CUSTODY,
+        TREASURY,
+        "QUOTE",
+        dec("10.0000000"),
+        dec("0.1000000"),
+    ))
+    .unwrap();
     let fee_lines: Vec<&LedgerEntry> = l
         .entries()
         .iter()
@@ -196,12 +342,36 @@ fn fr_w9_withdrawal_fee_is_an_explicit_ledger_line() {
 #[test]
 fn recovery_from_journal_reproduces_balances() {
     let mut l = Ledger::new();
-    l.post(deposit_event("dep-1".into(), 1, USER_A, CUSTODY, "BASE", dec("100.0000000"))).unwrap();
-    l.post(deposit_event("dep-2".into(), 2, USER_B, CUSTODY, "QUOTE", dec("50.0000000"))).unwrap();
+    l.post(deposit_event(
+        "dep-1".into(),
+        1,
+        USER_A,
+        CUSTODY,
+        "BASE",
+        dec("100.0000000"),
+    ))
+    .unwrap();
+    l.post(deposit_event(
+        "dep-2".into(),
+        2,
+        USER_B,
+        CUSTODY,
+        "QUOTE",
+        dec("50.0000000"),
+    ))
+    .unwrap();
     let trade = trade_event(
-        "tr-1".into(), 3, USER_B, USER_A, TREASURY,
-        "BASE", "QUOTE", dec("5.0000000"), dec("0.4750000"),
-        dec("0.0009500"), dec("0.0004750"),
+        "tr-1".into(),
+        3,
+        USER_B,
+        USER_A,
+        TREASURY,
+        "BASE",
+        "QUOTE",
+        dec("5.0000000"),
+        dec("0.4750000"),
+        dec("0.0009500"),
+        dec("0.0004750"),
     );
     l.post(trade).unwrap();
     let journal = serde_json::to_string(l.entries()).unwrap();

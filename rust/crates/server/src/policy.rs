@@ -27,7 +27,9 @@ pub struct WithdrawalPolicy {
     pub fees: std::collections::HashMap<String, String>,
 }
 
-fn default_min() -> String { "0.0000001".into() }
+fn default_min() -> String {
+    "0.0000001".into()
+}
 
 impl Default for WithdrawalPolicy {
     fn default() -> Self {
@@ -77,16 +79,16 @@ impl WithdrawalPolicy {
             .unwrap_or(Decimal::zero());
         // Balance sufficiency: amount + fee must be available (FR-W9: the
         // fee is an explicit ledger line, not a silent deduction).
-        let total = ctx
-            .amount
-            .checked_add(&fee)
-            .unwrap_or(Decimal::zero());
+        let total = ctx.amount.checked_add(&fee).unwrap_or(Decimal::zero());
         if total > ctx.available {
             return PolicyDecision::Rejected("insufficient_funds");
         }
         // Allow-list.
         if !self.address_allow_list.is_empty()
-            && !self.address_allow_list.iter().any(|a| *a == ctx.destination)
+            && !self
+                .address_allow_list
+                .iter()
+                .any(|a| *a == ctx.destination)
         {
             return PolicyDecision::Rejected("destination_not_allowed");
         }
@@ -149,7 +151,9 @@ mod tests {
                 .collect(),
             approval_threshold: Some("100.0000000".into()),
             min_withdrawal: "1.0000000".into(),
-            fees: [("TEST".to_string(), "0.1000000".to_string())].into_iter().collect(),
+            fees: [("TEST".to_string(), "0.1000000".to_string())]
+                .into_iter()
+                .collect(),
         }
     }
 

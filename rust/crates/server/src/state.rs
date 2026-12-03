@@ -9,10 +9,10 @@ use crate::model::ApiKey;
 use crate::model::*;
 use crate::util;
 use engine::types::*;
+use engine::Decimal;
 use engine::Event;
 use engine::MatchingCore;
 use ledger::{Ledger, LedgerEvent};
-use engine::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -243,9 +243,15 @@ impl AppState {
         let _ = self.hub.send((channel.to_string(), payload.to_string()));
     }
 
-    pub fn audit(&self, actor: &str, action: &str, subject: &str,
-                 before: Option<serde_json::Value>, after: Option<serde_json::Value>,
-                 reason: Option<String>) {
+    pub fn audit(
+        &self,
+        actor: &str,
+        action: &str,
+        subject: &str,
+        before: Option<serde_json::Value>,
+        after: Option<serde_json::Value>,
+        reason: Option<String>,
+    ) {
         let entry = AuditEvent {
             audit_id: util::next_id(),
             ts: util::epoch_ms(),
@@ -298,7 +304,9 @@ impl AppState {
     /// Available (spendable) balance = ledger balance - reserved.
     pub fn available(&self, account: u64, asset: &str) -> Decimal {
         let balance = self.ledger.lock().unwrap().balance(account, asset);
-        balance.checked_sub(&self.reserved(account, asset)).unwrap_or(Decimal::zero())
+        balance
+            .checked_sub(&self.reserved(account, asset))
+            .unwrap_or(Decimal::zero())
     }
 
     // -----------------------------------------------------------------
@@ -336,33 +344,64 @@ impl AppState {
         // Kill switch: global or per market (FR-M2, 2s target; in-process
         // it is immediate).
         if self.trade_halted.load(Ordering::SeqCst) {
-            return Err((409, "trading_halted".to_string(), "global trade halt is active".into()));
+            return Err((
+                409,
+                "trading_halted".to_string(),
+                "global trade halt is active".into(),
+            ));
         }
         {
             let switches = self.switches.read().unwrap();
             if switches.markets.get(market_id).copied().unwrap_or(false) {
-                return Err((409, "trading_halted".to_string(), format!("market {market_id} is halted")));
+                return Err((
+                    409,
+                    "trading_halted".to_string(),
+                    format!("market {market_id} is halted"),
+                ));
             }
         }
 
         // Account gating (FR-A1, FR-A3, FR-A7).
         {
             let accounts = self.accounts.read().unwrap();
-            let account = accounts
-                .get(&account_id)
-                .ok_or((403u16, "account_not_found".to_string(), "account missing".to_string()))?;
+            let account = accounts.get(&account_id).ok_or((
+                403u16,
+                "account_not_found".to_string(),
+                "account missing".to_string(),
+            ))?;
             if account.tier == AccountTier::Unverified {
-                return Err((403, "tier_not_permitted".to_string(), "unverified accounts cannot trade".into()));
+                return Err((
+                    403,
+                    "tier_not_permitted".to_string(),
+                    "unverified accounts cannot trade".into(),
+                ));
             }
             if account.status == AccountStatus::Quarantined {
-                return Err((403, "account_quarantined".to_string(), "pending compliance review".into()));
+                return Err((
+                    403,
+                    "account_quarantined".to_string(),
+                    "pending compliance review".into(),
+                ));
             }
             if account.status == AccountStatus::Frozen {
-                return Err((403, "account_frozen".to_string(), "account is frozen".into()));
+                return Err((
+                    403,
+                    "account_frozen".to_string(),
+                    "account is frozen".into(),
+                ));
             }
-            if let Some(level) = self.jurisdictions.read().unwrap().level_for(&account.jurisdiction) {
+            if let Some(level) = self
+                .jurisdictions
+                .read()
+                .unwrap()
+                .level_for(&account.jurisdiction)
+            {
                 if level == "block_trading" {
-                    return Err((403, "jurisdiction_blocked".to_string(), "trading not available in your jurisdiction".into()));
+                    return Err((
+                        403,
+                        "jurisdiction_blocked".to_string(),
+                        "trading not available in your jurisdiction".into(),
+                    ));
                 }
             }
         }
@@ -370,10 +409,11 @@ impl AppState {
         // Market lookup.
         let (base, quote, quote_prec) = {
             let registry = self.registry.read().unwrap();
-            let market = registry
-                .markets
-                .get(market_id)
-                .ok_or((404u16, "market_not_found".to_string(), format!("unknown market {market_id}")))?;
+            let market = registry.markets.get(market_id).ok_or((
+                404u16,
+                "market_not_found".to_string(),
+                format!("unknown market {market_id}"),
+            ))?;
             let quote_prec = registry
                 .assets
                 .get(&market.quote)
@@ -385,49 +425,81 @@ impl AppState {
         // Pre-trade balance sufficiency (Section 5.2 checkpoint 1).
         match (order.side, order.order_type, &order.price) {
             (Side::Ask, _, _) => {
-                let qty = order
-                    .qty
-                    .with_scale(7)
-                    .map_err(|_| (400u16, "invalid_qty".to_string(), "quantity precision".to_string()))?;
+                let qty = order.qty.with_scale(7).map_err(|_| {
+                    (
+                        400u16,
+                        "invalid_qty".to_string(),
+                        "quantity precision".to_string(),
+                    )
+                })?;
                 let available = self.available(account_id, &base);
                 if qty > available {
-                    return Err((400, "insufficient_funds".to_string(), format!("available {base}: {available}")));
+                    return Err((
+                        400,
+                        "insufficient_funds".to_string(),
+                        format!("available {base}: {available}"),
+                    ));
                 }
             }
             (Side::Bid, OrderType::Market, _) => {
-                let qty = order
-                    .qty
-                    .with_scale(7)
-                    .map_err(|_| (400u16, "invalid_qty".to_string(), "quantity precision".to_string()))?;
+                let qty = order.qty.with_scale(7).map_err(|_| {
+                    (
+                        400u16,
+                        "invalid_qty".to_string(),
+                        "quantity precision".to_string(),
+                    )
+                })?;
                 let est = {
                     let engines = self.engines.read().unwrap();
-                    let engine = engines
-                        .get(market_id)
-                        .ok_or((404u16, "market_not_found".to_string(), "engine missing".to_string()))?;
+                    let engine = engines.get(market_id).ok_or((
+                        404u16,
+                        "market_not_found".to_string(),
+                        "engine missing".to_string(),
+                    ))?;
                     let core = engine.lock().unwrap();
                     match core.best_price(Side::Ask) {
-                        Some(p) => p
-                            .notional(&qty)
-                            .map_err(|_| (400u16, "math_overflow".to_string(), "estimate overflow".to_string()))?,
+                        Some(p) => p.notional(&qty).map_err(|_| {
+                            (
+                                400u16,
+                                "math_overflow".to_string(),
+                                "estimate overflow".to_string(),
+                            )
+                        })?,
                         None => Decimal::zero(),
                     }
                 };
                 let available = self.available(account_id, &quote);
                 if est > available {
-                    return Err((400, "insufficient_funds".to_string(), format!("available {quote}: {available}")));
+                    return Err((
+                        400,
+                        "insufficient_funds".to_string(),
+                        format!("available {quote}: {available}"),
+                    ));
                 }
             }
             (Side::Bid, OrderType::Limit, Some(price)) => {
-                let notional = price
-                    .notional(&order.qty)
-                    .map_err(|_| (400u16, "math_overflow".to_string(), "notional overflow".to_string()))?;;
+                let notional = price.notional(&order.qty).map_err(|_| {
+                    (
+                        400u16,
+                        "math_overflow".to_string(),
+                        "notional overflow".to_string(),
+                    )
+                })?;
                 let available = self.available(account_id, &quote);
                 if notional > available {
-                    return Err((400, "insufficient_funds".to_string(), format!("available {quote}: {available}")));
+                    return Err((
+                        400,
+                        "insufficient_funds".to_string(),
+                        format!("available {quote}: {available}"),
+                    ));
                 }
             }
             (Side::Bid, OrderType::Limit, None) => {
-                return Err((400, "missing_price".to_string(), "limit order requires price".into()))
+                return Err((
+                    400,
+                    "missing_price".to_string(),
+                    "limit order requires price".into(),
+                ))
             }
         }
 
@@ -437,9 +509,11 @@ impl AppState {
         // Engine placement.
         let (events, outcome) = {
             let engines = self.engines.read().unwrap();
-            let engine_mutex = engines
-                .get(market_id)
-                .ok_or((404u16, "market_not_found".to_string(), "engine missing".to_string()))?;
+            let engine_mutex = engines.get(market_id).ok_or((
+                404u16,
+                "market_not_found".to_string(),
+                "engine missing".to_string(),
+            ))?;
             let mut core = engine_mutex.lock().unwrap();
             let first_event_seq = core.last_seq();
             let outcome = core.place(order.clone());
@@ -479,9 +553,13 @@ impl AppState {
                 Side::Bid => {
                     if let Some(price) = order.price.as_ref() {
                         let remaining = result.remaining;
-                        let notional = price
-                            .notional(&remaining)
-                            .map_err(|_| (500u16, "math_overflow".to_string(), "reservation overflow".to_string()))?;;
+                        let notional = price.notional(&remaining).map_err(|_| {
+                            (
+                                500u16,
+                                "math_overflow".to_string(),
+                                "reservation overflow".to_string(),
+                            )
+                        })?;
                         self.reserve_more(account_id, &quote, notional)
                             .map_err(|e| (500u16, "internal".to_string(), e))?;
                     }
@@ -520,7 +598,10 @@ impl AppState {
             let mut cache = self.order_idem.lock().unwrap();
             cache.insert(
                 (account_id, idem),
-                CachedResponse { status: 200, body: body.clone() },
+                CachedResponse {
+                    status: 200,
+                    body: body.clone(),
+                },
             );
         }
         Ok(body)
@@ -552,12 +633,17 @@ impl AppState {
                     taker_fee,
                     ..
                 } => {
-                    let buyer = if side_of_order(self, market_id, *maker_order_id) == Some(Side::Bid) {
-                        *maker_account
-                    } else {
+                    let buyer =
+                        if side_of_order(self, market_id, *maker_order_id) == Some(Side::Bid) {
+                            *maker_account
+                        } else {
+                            *taker_account
+                        };
+                    let seller = if buyer == *maker_account {
                         *taker_account
+                    } else {
+                        *maker_account
                     };
-                    let seller = if buyer == *maker_account { *taker_account } else { *maker_account };
                     // Post the balanced trade event to the ledger (FR-R in
                     // the trade path: paired entries for buyer and seller).
                     // Notional at quote precision: keeps ledger legs on a
@@ -577,19 +663,41 @@ impl AppState {
                         quote,
                         qty.clone(),
                         quote_qty,
-                        if buyer == *taker_account { taker_fee.clone() } else { maker_fee.clone() },
-                        if seller == *taker_account { taker_fee.clone() } else { maker_fee.clone() },
+                        if buyer == *taker_account {
+                            taker_fee.clone()
+                        } else {
+                            maker_fee.clone()
+                        },
+                        if seller == *taker_account {
+                            taker_fee.clone()
+                        } else {
+                            maker_fee.clone()
+                        },
                     );
                     if let Err(e) = self.ledger.lock().unwrap().post(ledger_event) {
                         tracing::error!("ledger post failed for fill: {e}");
                     }
                     // Release reservations on both sides for the filled qty.
                     release_fill_reservations(
-                        self, market_id, base, quote, *maker_order_id, *maker_account, price, qty,
+                        self,
+                        market_id,
+                        base,
+                        quote,
+                        *maker_order_id,
+                        *maker_account,
+                        price,
+                        qty,
                     );
                     if *taker_order_id > 0 {
                         release_taker_fill_reservations(
-                            self, market_id, base, quote, *taker_order_id, *taker_account, price, qty,
+                            self,
+                            market_id,
+                            base,
+                            quote,
+                            *taker_order_id,
+                            *taker_account,
+                            price,
+                            qty,
                         );
                     }
                     // Market data: trade record + candle + ticker inputs.
@@ -609,8 +717,20 @@ impl AppState {
                     );
                     let _ = taker_account;
                 }
-                Event::OrderCanceled { order_id, remaining, account, .. } => {
-                    self.release_resting_reservation(market_id, base, quote, *order_id, *account, remaining.clone());
+                Event::OrderCanceled {
+                    order_id,
+                    remaining,
+                    account,
+                    ..
+                } => {
+                    self.release_resting_reservation(
+                        market_id,
+                        base,
+                        quote,
+                        *order_id,
+                        *account,
+                        remaining.clone(),
+                    );
                     self.update_order_status(market_id, *order_id, OrderStatusView::Canceled);
                     self.broadcast(
                         &format!("user.{account}"),
@@ -621,14 +741,27 @@ impl AppState {
                     self.record_order_accepted(market_id, taker_account, *order_id, events);
                     let _ = order_id;
                 }
-                Event::OrderRejected { account, reason, .. } => {
+                Event::OrderRejected {
+                    account, reason, ..
+                } => {
                     self.broadcast(
                         &format!("user.{account}"),
                         json!({ "type": "order_rejected", "market": market_id, "reason": reason.code() }),
                     );
                 }
-                Event::OrderRested { order_id, price, remaining, account, .. } => {
-                    self.record_order_rested(market_id, *order_id, price.clone(), remaining.clone());
+                Event::OrderRested {
+                    order_id,
+                    price,
+                    remaining,
+                    account,
+                    ..
+                } => {
+                    self.record_order_rested(
+                        market_id,
+                        *order_id,
+                        price.clone(),
+                        remaining.clone(),
+                    );
                     self.broadcast(
                         &format!("user.{account}"),
                         json!({ "type": "order_open", "market": market_id, "order_id": order_id, "price": price.to_canonical(), "remaining": remaining.to_canonical() }),
@@ -641,11 +774,20 @@ impl AppState {
 
     fn record_trade(&self, market_id: &str, event: &Event) -> TradeView {
         if let Event::Fill {
-            seq, ts, price, qty, maker_order_id, taker_order_id, maker_account, taker_account,
-            maker_fee, taker_fee, ..
+            seq,
+            ts,
+            price,
+            qty,
+            maker_order_id,
+            taker_order_id,
+            maker_account,
+            taker_account,
+            maker_fee,
+            taker_fee,
+            ..
         } = event
         {
-                let mut md = self.market_data.lock().unwrap();
+            let mut md = self.market_data.lock().unwrap();
             let trade_id = md.next_trade_id + 1;
             md.next_trade_id = trade_id;
             let view = TradeView {
@@ -682,7 +824,10 @@ impl AppState {
                 _ => Some(price.clone()),
             };
             candle.close = Some(price.clone());
-            candle.volume = candle.volume.checked_add(qty).unwrap_or(candle.volume.clone());
+            candle.volume = candle
+                .volume
+                .checked_add(qty)
+                .unwrap_or(candle.volume.clone());
             let quote_qty = price.notional(qty).unwrap_or(Decimal::zero());
             candle.quote_volume = candle
                 .quote_volume
@@ -725,11 +870,19 @@ impl AppState {
                 idem,
                 ..
             } if *id == order_id => Some((
-                *side, *order_type, *tif, *post_only, price.clone(), qty.clone(), idem.clone(),
+                *side,
+                *order_type,
+                *tif,
+                *post_only,
+                price.clone(),
+                qty.clone(),
+                idem.clone(),
             )),
             _ => None,
         });
-        let Some((side, order_type, tif, post_only, price, qty, idem)) = accepted else { return };
+        let Some((side, order_type, tif, post_only, price, qty, idem)) = accepted else {
+            return;
+        };
         let now = util::epoch_ms();
         let mut md = self.market_data.lock().unwrap();
         let view = OrderView {
@@ -760,7 +913,13 @@ impl AppState {
             .push(order_id);
     }
 
-    fn record_order_rested(&self, market_id: &str, order_id: u64, price: Decimal, remaining: Decimal) {
+    fn record_order_rested(
+        &self,
+        market_id: &str,
+        order_id: u64,
+        price: Decimal,
+        remaining: Decimal,
+    ) {
         let mut md = self.market_data.lock().unwrap();
         if let Some(orders) = md.orders.get_mut(market_id) {
             if let Some(view) = orders.get_mut(&order_id) {
@@ -837,7 +996,7 @@ impl AppState {
     ) -> Result<serde_json::Value, (u16, String, String)> {
         // Ownership check.
         {
-                let md = self.market_data.lock().unwrap();
+            let md = self.market_data.lock().unwrap();
             let owned = md
                 .orders
                 .get(market_id)
@@ -851,8 +1010,20 @@ impl AppState {
                     let core = engine.lock().unwrap();
                     match core.get_order(order_id) {
                         Some(o) if o.account == account_id => {}
-                        Some(_) => return Err((403, "not_owner".to_string(), "order belongs to another account".into())),
-                        None => return Err((404, "order_not_found".to_string(), "no such order".into())),
+                        Some(_) => {
+                            return Err((
+                                403,
+                                "not_owner".to_string(),
+                                "order belongs to another account".into(),
+                            ))
+                        }
+                        None => {
+                            return Err((
+                                404,
+                                "order_not_found".to_string(),
+                                "no such order".into(),
+                            ))
+                        }
                     }
                 } else {
                     return Err((404, "market_not_found".to_string(), "no such market".into()));
@@ -861,10 +1032,11 @@ impl AppState {
         }
         let (base, quote, quote_prec) = {
             let registry = self.registry.read().unwrap();
-            let market = registry
-                .markets
-                .get(market_id)
-                .ok_or((404u16, "market_not_found".to_string(), "no such market".into()))?;
+            let market = registry.markets.get(market_id).ok_or((
+                404u16,
+                "market_not_found".to_string(),
+                "no such market".into(),
+            ))?;
             let quote_prec = registry
                 .assets
                 .get(&market.quote)
@@ -875,9 +1047,11 @@ impl AppState {
         let depth_before = self.depth_snapshot(market_id, 50);
         let (events, result) = {
             let engines = self.engines.read().unwrap();
-            let engine_mutex = engines
-                .get(market_id)
-                .ok_or((404u16, "market_not_found".to_string(), "engine missing".to_string()))?;
+            let engine_mutex = engines.get(market_id).ok_or((
+                404u16,
+                "market_not_found".to_string(),
+                "engine missing".to_string(),
+            ))?;
             let mut core = engine_mutex.lock().unwrap();
             let first_event_seq = core.last_seq();
             let result = core.cancel(order_id, util::epoch_ms());
@@ -889,7 +1063,13 @@ impl AppState {
                 .collect();
             (events, result)
         };
-        result.map_err(|e| (404, e.code.to_string(), format!("cancel failed: {}", e.code)))?;
+        result.map_err(|e| {
+            (
+                404,
+                e.code.to_string(),
+                format!("cancel failed: {}", e.code),
+            )
+        })?;
         self.process_engine_events(market_id, &base, &quote, quote_prec, &events, account_id);
         let depth_after = self.depth_snapshot(market_id, 50);
         let delta = compute_depth_delta(&depth_before, &depth_after);
@@ -1072,12 +1252,24 @@ pub fn compute_depth_delta(
     for l in &after.bids {
         let price = l.price.to_canonical();
         after_set.insert(('b', price.clone()));
-        emit("bid", price, l.qty.to_canonical(), l.order_count, before_qty.get(&('b', l.price.to_canonical())));
+        emit(
+            "bid",
+            price,
+            l.qty.to_canonical(),
+            l.order_count,
+            before_qty.get(&('b', l.price.to_canonical())),
+        );
     }
     for l in &after.asks {
         let price = l.price.to_canonical();
         after_set.insert(('a', price.clone()));
-        emit("ask", price, l.qty.to_canonical(), l.order_count, before_qty.get(&('a', l.price.to_canonical())));
+        emit(
+            "ask",
+            price,
+            l.qty.to_canonical(),
+            l.order_count,
+            before_qty.get(&('a', l.price.to_canonical())),
+        );
     }
     // Removed levels.
     for (side_char, price) in before_qty.keys() {
@@ -1102,32 +1294,57 @@ impl AppState {
         let mut changes = Vec::new();
         let mut before_qty: HashMap<(char, String), (String, u64)> = HashMap::new();
         for l in &before.bids {
-            before_qty.insert(('b', l.price.to_canonical()), (l.qty.to_canonical(), l.order_count));
+            before_qty.insert(
+                ('b', l.price.to_canonical()),
+                (l.qty.to_canonical(), l.order_count),
+            );
         }
         for l in &before.asks {
-            before_qty.insert(('a', l.price.to_canonical()), (l.qty.to_canonical(), l.order_count));
+            before_qty.insert(
+                ('a', l.price.to_canonical()),
+                (l.qty.to_canonical(), l.order_count),
+            );
         }
-        let mut emit = |side: &str, price: &str, qty: &str, count: u64, before: Option<&(String, u64)>| {
-            let changed = match before {
-                Some((old_qty, _)) => *old_qty != qty,
-                None => qty != "0",
+        let mut emit =
+            |side: &str, price: &str, qty: &str, count: u64, before: Option<&(String, u64)>| {
+                let changed = match before {
+                    Some((old_qty, _)) => *old_qty != qty,
+                    None => qty != "0",
+                };
+                if changed {
+                    changes.push(
+                        json!({ "side": side, "price": price, "qty": qty, "order_count": count }),
+                    );
+                }
             };
-            if changed {
-                changes.push(json!({ "side": side, "price": price, "qty": qty, "order_count": count }));
-            }
-        };
         let after_bids: HashMap<String, (String, u64)> = after
             .bids
             .iter()
-            .map(|l| (l.price.to_canonical(), (l.qty.to_canonical(), l.order_count)))
+            .map(|l| {
+                (
+                    l.price.to_canonical(),
+                    (l.qty.to_canonical(), l.order_count),
+                )
+            })
             .collect();
         let after_asks: HashMap<String, (String, u64)> = after
             .asks
             .iter()
-            .map(|l| (l.price.to_canonical(), (l.qty.to_canonical(), l.order_count)))
+            .map(|l| {
+                (
+                    l.price.to_canonical(),
+                    (l.qty.to_canonical(), l.order_count),
+                )
+            })
             .collect();
         for (price, (qty, count)) in &after_bids {
-            emit("bid", price, qty, *count, before_qty.get(&('b', price.clone())));
+            emit(
+                "bid",
+                price,
+                qty,
+                *count,
+                before_qty.get(&('b', price.clone())),
+            );
         }
         for ((side_char, price), (qty, count)) in &before_qty {
             if *side_char == 'b' && !after_bids.contains_key(price) {
@@ -1136,7 +1353,13 @@ impl AppState {
             let _ = count;
         }
         for (price, (qty, count)) in &after_asks {
-            emit("ask", price, qty, *count, before_qty.get(&('a', price.clone())));
+            emit(
+                "ask",
+                price,
+                qty,
+                *count,
+                before_qty.get(&('a', price.clone())),
+            );
         }
         for ((side_char, price), (qty, count)) in &before_qty {
             if *side_char == 'a' && !after_asks.contains_key(price) {

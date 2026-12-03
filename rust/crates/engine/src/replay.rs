@@ -43,8 +43,8 @@ pub fn replay_command_log(
         if line.trim().is_empty() {
             continue;
         }
-        let cmd: Command = serde_json::from_str(line)
-            .map_err(|e| format!("command log line {}: {e}", i + 1))?;
+        let cmd: Command =
+            serde_json::from_str(line).map_err(|e| format!("command log line {}: {e}", i + 1))?;
         commands.push(cmd);
     }
     replay_commands(market_id, initial_config, &commands)
@@ -64,7 +64,11 @@ mod tests {
             base_scale: 7,
             quote_scale: 7,
             status: MarketStatus::Open,
-            fee_schedule: FeeSchedule { schedule_id: 1, maker_bps: 10, taker_bps: 20 },
+            fee_schedule: FeeSchedule {
+                schedule_id: 1,
+                maker_bps: 10,
+                taker_bps: 20,
+            },
         }
     }
 
@@ -86,17 +90,38 @@ mod tests {
     #[test]
     fn replay_reproduces_identical_journal_and_hash() {
         let cmds: Vec<Command> = vec![
-            Command::Place { order: order(1, Side::Bid, "0.0950000", "100.0000000", 1) },
-            Command::Place { order: order(2, Side::Bid, "0.0950000", "50.0000000", 2) },
-            Command::Place { order: order(3, Side::Bid, "0.0940000", "70.0000000", 3) },
-            Command::Place { order: order(4, Side::Ask, "0.0960000", "80.0000000", 4) },
-            Command::Place { order: order(5, Side::Ask, "0.0960000", "80.0000000", 5) },
-            Command::Place { order: order(6, Side::Ask, "0.0950000", "120.0000000", 6) },
+            Command::Place {
+                order: order(1, Side::Bid, "0.0950000", "100.0000000", 1),
+            },
+            Command::Place {
+                order: order(2, Side::Bid, "0.0950000", "50.0000000", 2),
+            },
+            Command::Place {
+                order: order(3, Side::Bid, "0.0940000", "70.0000000", 3),
+            },
+            Command::Place {
+                order: order(4, Side::Ask, "0.0960000", "80.0000000", 4),
+            },
+            Command::Place {
+                order: order(5, Side::Ask, "0.0960000", "80.0000000", 5),
+            },
+            Command::Place {
+                order: order(6, Side::Ask, "0.0950000", "120.0000000", 6),
+            },
             Command::Cancel { order_id: 4, ts: 7 },
-            Command::Place { order: order(7, Side::Bid, "0.1000000", "200.0000000", 8) },
-            Command::Place { order: order(8, Side::Ask, "0.0900000", "90.0000000", 9) },
-            Command::SetStatus { status: MarketStatus::Halted, ts: 10 },
-            Command::Place { order: order(9, Side::Bid, "0.0950000", "10.0000000", 11) },
+            Command::Place {
+                order: order(7, Side::Bid, "0.1000000", "200.0000000", 8),
+            },
+            Command::Place {
+                order: order(8, Side::Ask, "0.0900000", "90.0000000", 9),
+            },
+            Command::SetStatus {
+                status: MarketStatus::Halted,
+                ts: 10,
+            },
+            Command::Place {
+                order: order(9, Side::Bid, "0.0950000", "10.0000000", 11),
+            },
         ];
         let mut live = replay_commands("TEST/X", config(), &cmds).unwrap();
         let log = live.command_log_json();
@@ -104,7 +129,11 @@ mod tests {
         let hash_live = live.state_hash();
 
         let replayed = replay_command_log("TEST/X", config(), &log).unwrap();
-        assert_eq!(replayed.event_log_json(), events_live, "event journal must be byte-identical");
+        assert_eq!(
+            replayed.event_log_json(),
+            events_live,
+            "event journal must be byte-identical"
+        );
         assert_eq!(replayed.state_hash(), hash_live, "state hash must match");
         assert_eq!(replayed.last_seq(), live.last_seq());
         // Engine instances are fully interchangeable after replay.

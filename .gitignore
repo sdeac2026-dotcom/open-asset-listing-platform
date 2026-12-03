@@ -3,9 +3,9 @@ node_modules/
 *.log
 .env
 .DS_Store
-cpp/**/verifier
-cpp/**/test_sep
-cpp/**/test_core
+cpp/verifier/verifier
+cpp/verifier/test_core
+cpp/ingest/test_sep
 cpp/**/*.o
 /tmp/
 cpp/**/horizon_watch

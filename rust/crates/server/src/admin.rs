@@ -21,7 +21,12 @@ use std::sync::Arc;
 const LISTING_ROLES: &[&str] = &["listing_officer", "superadmin"];
 const COMPLIANCE_ROLES: &[&str] = &["compliance_officer", "superadmin"];
 const TREASURY_ROLES: &[&str] = &["treasury_operator", "superadmin"];
-const OPS_ROLES: &[&str] = &["superadmin", "listing_officer", "compliance_officer", "treasury_operator"];
+const OPS_ROLES: &[&str] = &[
+    "superadmin",
+    "listing_officer",
+    "compliance_officer",
+    "treasury_operator",
+];
 
 pub fn admin_router() -> Router<Arc<AppState>> {
     Router::new()
@@ -31,8 +36,14 @@ pub fn admin_router() -> Router<Arc<AppState>> {
         .route("/admin/listings/{id}/tier", post(listing_set_tier))
         .route("/admin/listings/{id}/suspend", post(listing_suspend))
         .route("/admin/listings/{id}/reactivate", post(listing_reactivate))
-        .route("/admin/listings/{id}/request-delist", post(listing_request_delist))
-        .route("/admin/listings/{id}/confirm-delist", post(listing_confirm_delist))
+        .route(
+            "/admin/listings/{id}/request-delist",
+            post(listing_request_delist),
+        )
+        .route(
+            "/admin/listings/{id}/confirm-delist",
+            post(listing_confirm_delist),
+        )
         .route("/admin/listings", get(list_listings))
         .route("/admin/markets/{id}/status", post(market_status))
         .route("/admin/kill-switch", post(kill_switch))
@@ -50,7 +61,11 @@ pub fn admin_router() -> Router<Arc<AppState>> {
 }
 
 fn err_unauthorized() -> Response {
-    err(StatusCode::UNAUTHORIZED, "unauthenticated", "admin session required")
+    err(
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+        "admin session required",
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -85,15 +100,17 @@ async fn listing_apply(
     {
         let mut used = state.nonce_used.lock().unwrap();
         if !used.insert(format!("{}:{}", body.issuer, body.nonce)) {
-            return err(StatusCode::CONFLICT, "nonce_replayed", "challenge nonce already used");
+            return err(
+                StatusCode::CONFLICT,
+                "nonce_replayed",
+                "challenge nonce already used",
+            );
         }
     }
     // Off-chain verification of the issuer signature (FR-L2).
-    if let Err(e) = crate::horizon::HorizonClient::verify_challenge(
-        &body.issuer,
-        &body.nonce,
-        &body.signature,
-    ) {
+    if let Err(e) =
+        crate::horizon::HorizonClient::verify_challenge(&body.issuer, &body.nonce, &body.signature)
+    {
         state.audit(
             &account.username,
             "listing_challenge_failed",
@@ -159,9 +176,19 @@ async fn listing_verify(
                 (l.code.clone(), l.issuer.clone(), l.home_domain.clone())
             }
             Some(_) => {
-                return err(StatusCode::CONFLICT, "bad_state", "listing is not in applied state")
+                return err(
+                    StatusCode::CONFLICT,
+                    "bad_state",
+                    "listing is not in applied state",
+                )
             }
-            None => return err(StatusCode::NOT_FOUND, "listing_not_found", "no such listing"),
+            None => {
+                return err(
+                    StatusCode::NOT_FOUND,
+                    "listing_not_found",
+                    "no such listing",
+                )
+            }
         }
     };
     let client = crate::horizon::HorizonClient::new(&state.config.horizon_url);
@@ -177,14 +204,21 @@ async fn listing_verify(
     let account_info = client.fetch_account(&issuer).await.ok();
     let asset_info = client.fetch_asset(&code, &issuer).await.ok();
     let Some(asset_info) = asset_info else {
-        return err(StatusCode::BAD_REQUEST, "horizon_lookup_failed", "asset not found on Horizon");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "horizon_lookup_failed",
+            "asset not found on Horizon",
+        );
     };
     let supply = Decimal::parse(&asset_info.amount).unwrap_or(Decimal::zero());
     let mut flags = AssetFlags {
         auth_revocable: asset_info.flags.auth_revocable,
         auth_clawback: asset_info.flags.auth_clawback,
         // A locked issuer has master weight 0.
-        issuer_locked: account_info.as_ref().map(|a| a.master_weight == 0).unwrap_or(false),
+        issuer_locked: account_info
+            .as_ref()
+            .map(|a| a.master_weight == 0)
+            .unwrap_or(false),
     };
     let _ = &mut flags;
     let snapshot = json!({
@@ -265,8 +299,20 @@ async fn listing_approve(
             Some(l) if l.state == AssetLifecycle::Verified => {
                 (l.code.clone(), l.issuer.clone(), l.verified_by.clone())
             }
-            Some(_) => return err(StatusCode::CONFLICT, "bad_state", "listing is not in verified state"),
-            None => return err(StatusCode::NOT_FOUND, "listing_not_found", "no such listing"),
+            Some(_) => {
+                return err(
+                    StatusCode::CONFLICT,
+                    "bad_state",
+                    "listing is not in verified state",
+                )
+            }
+            None => {
+                return err(
+                    StatusCode::NOT_FOUND,
+                    "listing_not_found",
+                    "no such listing",
+                )
+            }
         }
     };
     // DUAL CONTROL: the single-approver path must be impossible.
@@ -291,7 +337,11 @@ async fn listing_approve(
         base_scale: 7,
         quote_scale: 7,
         status: MarketStatus::PostOnly,
-        fee_schedule: engine::FeeSchedule { schedule_id: 1, maker_bps: 10, taker_bps: 20 },
+        fee_schedule: engine::FeeSchedule {
+            schedule_id: 1,
+            maker_bps: 10,
+            taker_bps: 20,
+        },
     };
     {
         let mut registry = state.registry.write().unwrap();
@@ -307,7 +357,8 @@ async fn listing_approve(
             .unwrap_or_else(|| "QUOTE".into());
         let market_id = format!("{symbol}/{quote}");
         if !registry.markets.contains_key(&market_id) {
-            let market = MarketRecord::new_pilot(market_id.clone(), symbol.clone(), quote, default_config);
+            let market =
+                MarketRecord::new_pilot(market_id.clone(), symbol.clone(), quote, default_config);
             registry.markets.insert(market_id.clone(), market);
             let asset = AssetRecord {
                 symbol: symbol.clone(),
@@ -318,7 +369,11 @@ async fn listing_approve(
                 lifecycle: AssetLifecycle::Pilot,
                 supply: Decimal::zero(),
                 holder_count: 0,
-                flags: AssetFlags { auth_revocable: false, auth_clawback: false, issuer_locked: false },
+                flags: AssetFlags {
+                    auth_revocable: false,
+                    auth_clawback: false,
+                    issuer_locked: false,
+                },
                 home_domain: String::new(),
                 toml_verified: false,
                 last_refresh_at: util::epoch_ms(),
@@ -338,11 +393,12 @@ async fn listing_approve(
         drop(registry);
         if let Some(config) = config {
             let mut engines = state.engines.write().unwrap();
-            engines
-                .entry(market_id_final.clone())
-                .or_insert_with(|| std::sync::Mutex::new(
-                    engine::MatchingCore::new(market_id_final.clone(), config).expect("validated config"),
-                ));
+            engines.entry(market_id_final.clone()).or_insert_with(|| {
+                std::sync::Mutex::new(
+                    engine::MatchingCore::new(market_id_final.clone(), config)
+                        .expect("validated config"),
+                )
+            });
         }
     }
     state.audit(
@@ -351,7 +407,9 @@ async fn listing_approve(
         &format!("listing:{id}"),
         Some(json!({ "state": "verified" })),
         Some(json!({ "state": "pilot" })),
-        Some(format!("dual control satisfied; verifier was {verified_by:?}")),
+        Some(format!(
+            "dual control satisfied; verifier was {verified_by:?}"
+        )),
     );
     state.broadcast(
         "platform",
@@ -379,13 +437,23 @@ async fn listing_set_tier(
     let target = match body.tier.as_str() {
         "pilot" => AssetLifecycle::Pilot,
         "public" => AssetLifecycle::Public,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_tier", "tier must be pilot|public"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_tier",
+                "tier must be pilot|public",
+            )
+        }
     };
     // Find the market for this listing's asset and flip its status.
     let result = {
         let mut registry = state.registry.write().unwrap();
         let Some(listing) = registry.listings.get_mut(&id) else {
-            return err(StatusCode::NOT_FOUND, "listing_not_found", "no such listing");
+            return err(
+                StatusCode::NOT_FOUND,
+                "listing_not_found",
+                "no such listing",
+            );
         };
         if listing.state != AssetLifecycle::Pilot && listing.state != AssetLifecycle::Public {
             return err(StatusCode::CONFLICT, "bad_state", "listing is not active");
@@ -469,7 +537,11 @@ async fn set_listing_suspended(
     let market_id = {
         let mut registry = state.registry.write().unwrap();
         let Some(listing) = registry.listings.get_mut(&id) else {
-            return err(StatusCode::NOT_FOUND, "listing_not_found", "no such listing");
+            return err(
+                StatusCode::NOT_FOUND,
+                "listing_not_found",
+                "no such listing",
+            );
         };
         listing.state = if suspend {
             AssetLifecycle::Suspended
@@ -488,25 +560,41 @@ async fn set_listing_suspended(
         {
             let mut registry = state.registry.write().unwrap();
             if let Some(market) = registry.markets.get_mut(&market_id) {
-                market.config.status = if suspend { MarketStatus::Halted } else { MarketStatus::Open };
+                market.config.status = if suspend {
+                    MarketStatus::Halted
+                } else {
+                    MarketStatus::Open
+                };
             }
         }
         let engines = state.engines.read().unwrap();
         if let Some(engine) = engines.get(&market_id) {
             let mut core = engine.lock().unwrap();
             core.set_status(
-                if suspend { MarketStatus::Halted } else { MarketStatus::Open },
+                if suspend {
+                    MarketStatus::Halted
+                } else {
+                    MarketStatus::Open
+                },
                 util::epoch_ms(),
             );
         }
     }
     state.audit(
         &account.username,
-        if suspend { "listing_suspended" } else { "listing_reactivated" },
+        if suspend {
+            "listing_suspended"
+        } else {
+            "listing_reactivated"
+        },
         &format!("listing:{id}"),
         None,
         None,
-        if suspend { Some("trading halted; withdrawals continue (FR-L7)".into()) } else { None },
+        if suspend {
+            Some("trading halted; withdrawals continue (FR-L7)".into())
+        } else {
+            None
+        },
     );
     state.broadcast(
         "platform",
@@ -530,7 +618,11 @@ async fn listing_request_delist(
     };
     let mut registry = state.registry.write().unwrap();
     let Some(listing) = registry.listings.get_mut(&id) else {
-        return err(StatusCode::NOT_FOUND, "listing_not_found", "no such listing");
+        return err(
+            StatusCode::NOT_FOUND,
+            "listing_not_found",
+            "no such listing",
+        );
     };
     listing.state = AssetLifecycle::Delisted; // pending two-step in a full impl
     let code = listing.code.clone();
@@ -585,17 +677,18 @@ async fn listing_confirm_delist(
     };
     let registry = state.registry.read().unwrap();
     let Some(listing) = registry.listings.get(&id) else {
-        return err(StatusCode::NOT_FOUND, "listing_not_found", "no such listing");
+        return err(
+            StatusCode::NOT_FOUND,
+            "listing_not_found",
+            "no such listing",
+        );
     };
     let _ = listing;
     let _ = account;
     ok(json!({ "listing_id": id, "state": "delisted" }))
 }
 
-async fn list_listings(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn list_listings(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if crate::api::authenticate(&state, &headers).is_none() {
         return err_unauthorized();
     }
@@ -662,7 +755,13 @@ async fn market_status(
         "open" => MarketStatus::Open,
         "post_only" => MarketStatus::PostOnly,
         "halted" => MarketStatus::Halted,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_status", "status must be open|post_only|halted"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_status",
+                "status must be open|post_only|halted",
+            )
+        }
     };
     let exists = state.registry.read().unwrap().markets.contains_key(&id);
     if !exists {
@@ -683,7 +782,12 @@ async fn market_status(
     }
     // Kill-switch bookkeeping for per-market halts.
     if status == MarketStatus::Halted {
-        state.switches.write().unwrap().markets.insert(id.clone(), true);
+        state
+            .switches
+            .write()
+            .unwrap()
+            .markets
+            .insert(id.clone(), true);
     } else {
         state.switches.write().unwrap().markets.remove(&id);
     }
@@ -725,7 +829,13 @@ async fn kill_switch(
             "trade_global" => switches.trade_global,
             "withdrawals" => switches.withdrawals,
             "onboarding" => switches.onboarding,
-            _ => return err(StatusCode::BAD_REQUEST, "bad_switch", "switch must be trade_global|withdrawals|onboarding"),
+            _ => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "bad_switch",
+                    "switch must be trade_global|withdrawals|onboarding",
+                )
+            }
         }
     };
     match body.switch.as_str() {
@@ -734,11 +844,15 @@ async fn kill_switch(
             state.switches.write().unwrap().trade_global = body.engaged;
         }
         "withdrawals" => {
-            state.withdrawals_gated.store(body.engaged, Ordering::SeqCst);
+            state
+                .withdrawals_gated
+                .store(body.engaged, Ordering::SeqCst);
             state.switches.write().unwrap().withdrawals = body.engaged;
         }
         "onboarding" => {
-            state.onboarding_frozen.store(body.engaged, Ordering::SeqCst);
+            state
+                .onboarding_frozen
+                .store(body.engaged, Ordering::SeqCst);
             state.switches.write().unwrap().onboarding = body.engaged;
         }
         _ => unreachable!(),
@@ -758,10 +872,7 @@ async fn kill_switch(
     ok(json!({ "switch": body.switch, "engaged": body.engaged }))
 }
 
-async fn kill_switch_state(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn kill_switch_state(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if crate::api::authenticate(&state, &headers).is_none() {
         return err_unauthorized();
     }
@@ -773,10 +884,7 @@ async fn kill_switch_state(
 // Audit, breaks, users, jurisdictions
 // ---------------------------------------------------------------------
 
-async fn audit_log(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn audit_log(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let _ = match require_role(&state, &headers, OPS_ROLES) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -797,10 +905,7 @@ async fn audit_log(
     }))
 }
 
-async fn list_breaks(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn list_breaks(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let _ = match require_role(&state, &headers, OPS_ROLES) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -839,7 +944,13 @@ async fn update_break(
     let status = match body.status.as_str() {
         "investigating" => ledger::BreakStatus::Investigating,
         "resolved" => ledger::BreakStatus::Resolved,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_status", "status must be investigating|resolved"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_status",
+                "status must be investigating|resolved",
+            )
+        }
     };
     let mut ledger = state.ledger.lock().unwrap();
     match ledger.update_break(id, status, &account.username, body.resolution.clone()) {
@@ -848,10 +959,7 @@ async fn update_break(
     }
 }
 
-async fn list_users(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn list_users(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let _ = match require_role(&state, &headers, COMPLIANCE_ROLES) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -892,7 +1000,13 @@ async fn user_status(
         "active" => AccountStatus::Active,
         "quarantined" => AccountStatus::Quarantined,
         "frozen" => AccountStatus::Frozen,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_status", "status must be active|quarantined|frozen"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_status",
+                "status must be active|quarantined|frozen",
+            )
+        }
     };
     let before = {
         let mut accounts = state.accounts.write().unwrap();
@@ -933,7 +1047,11 @@ async fn set_jurisdiction(
         Err(resp) => return resp,
     };
     if body.country.len() != 2 {
-        return err(StatusCode::BAD_REQUEST, "bad_country", "country must be a 2-letter code");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "bad_country",
+            "country must be a 2-letter code",
+        );
     }
     // The list is data: changes take effect immediately without deploy
     // (FR-A7).
@@ -964,10 +1082,7 @@ async fn set_jurisdiction(
 // Withdrawal approvals + fee scheduling
 // ---------------------------------------------------------------------
 
-async fn list_withdrawals(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn list_withdrawals(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let _ = match require_role(&state, &headers, TREASURY_ROLES) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -1010,13 +1125,25 @@ pub async fn withdrawal_approve_inner(
     {
         let map = state.withdrawals.read().unwrap();
         let Some(w) = map.get(&withdrawal_id) else {
-            return err(StatusCode::NOT_FOUND, "withdrawal_not_found", "no such withdrawal");
+            return err(
+                StatusCode::NOT_FOUND,
+                "withdrawal_not_found",
+                "no such withdrawal",
+            );
         };
         if w.state != WithdrawalState::AwaitingApproval && w.state != WithdrawalState::Approved {
-            return err(StatusCode::CONFLICT, "bad_state", "withdrawal is not awaiting approval");
+            return err(
+                StatusCode::CONFLICT,
+                "bad_state",
+                "withdrawal is not awaiting approval",
+            );
         }
         if w.approvals.contains(&approver.to_string()) {
-            return err(StatusCode::CONFLICT, "already_approved", "this admin already approved");
+            return err(
+                StatusCode::CONFLICT,
+                "already_approved",
+                "this admin already approved",
+            );
         }
         needs_two = w.state == WithdrawalState::AwaitingApproval && w.approvals.is_empty();
     }
@@ -1039,7 +1166,11 @@ pub async fn withdrawal_approve_inner(
         &format!("withdrawal:{withdrawal_id}"),
         None,
         None,
-        if complete { Some("dual approval complete; broadcast authorized".into()) } else { Some("first approval recorded".into()) },
+        if complete {
+            Some("dual approval complete; broadcast authorized".into())
+        } else {
+            Some("first approval recorded".into())
+        },
     );
     let (approvals, final_state) = {
         let map = state.withdrawals.read().unwrap();
@@ -1073,11 +1204,18 @@ async fn schedule_fee_change(
         Err(resp) => return resp,
     };
     if body.maker_bps > 10_000 || body.taker_bps > 10_000 {
-        return err(StatusCode::BAD_REQUEST, "bad_bps", "basis points exceed 10000");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "bad_bps",
+            "basis points exceed 10000",
+        );
     }
     let current = {
         let registry = state.registry.read().unwrap();
-        registry.markets.get(&body.market_id).map(|m| m.config.clone())
+        registry
+            .markets
+            .get(&body.market_id)
+            .map(|m| m.config.clone())
     };
     let Some(mut config) = current else {
         return err(StatusCode::NOT_FOUND, "market_not_found", "unknown market");
@@ -1094,7 +1232,11 @@ async fn schedule_fee_change(
         config: config.clone(),
         scheduled_by: account.username.clone(),
     };
-    state.pending_configs.lock().unwrap().push(scheduled.clone());
+    state
+        .pending_configs
+        .lock()
+        .unwrap()
+        .push(scheduled.clone());
     state.audit(
         &account.username,
         "fee_schedule_scheduled",
@@ -1135,7 +1277,13 @@ async fn adapter_deposit(
     // policy) calls this after confirmations.
     let amount = match Decimal::parse(&body.amount) {
         Ok(d) => d,
-        Err(_) => return err(StatusCode::BAD_REQUEST, "bad_amount", "amount is not an exact decimal"),
+        Err(_) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_amount",
+                "amount is not an exact decimal",
+            )
+        }
     };
     // Idempotent on tx hash (FR-W2: the tx hash is recorded).
     let event_id = format!("deposit:{}", body.tx_hash);
@@ -1205,10 +1353,18 @@ pub async fn create_withdrawal_inner(
     let policy = state.withdrawal_policy.read().unwrap().clone();
     let decision = policy.evaluate(&ctx);
     let (fee, state_value, needs_approval) = match decision {
-        crate::policy::PolicyDecision::AutoApproved { fee } => (fee, WithdrawalState::Approved, false),
-        crate::policy::PolicyDecision::NeedsApproval { fee } => (fee, WithdrawalState::AwaitingApproval, true),
+        crate::policy::PolicyDecision::AutoApproved { fee } => {
+            (fee, WithdrawalState::Approved, false)
+        }
+        crate::policy::PolicyDecision::NeedsApproval { fee } => {
+            (fee, WithdrawalState::AwaitingApproval, true)
+        }
         crate::policy::PolicyDecision::Rejected(code) => {
-            return err(StatusCode::BAD_REQUEST, code, "withdrawal rejected by policy engine")
+            return err(
+                StatusCode::BAD_REQUEST,
+                code,
+                "withdrawal rejected by policy engine",
+            )
         }
     };
     let withdrawal_id = util::next_id();
@@ -1226,8 +1382,16 @@ pub async fn create_withdrawal_inner(
         tx_hash: None,
         idem: idem.to_string(),
     };
-    state.withdrawals.write().unwrap().insert(withdrawal_id, withdrawal.clone());
-    state.withdrawal_idem.lock().unwrap().insert(idem.to_string(), withdrawal_id);
+    state
+        .withdrawals
+        .write()
+        .unwrap()
+        .insert(withdrawal_id, withdrawal.clone());
+    state
+        .withdrawal_idem
+        .lock()
+        .unwrap()
+        .insert(idem.to_string(), withdrawal_id);
     state.audit(
         &format!("account:{account_id}"),
         "withdrawal_created",
@@ -1273,7 +1437,8 @@ pub async fn create_withdrawal_inner(
             return err(StatusCode::CONFLICT, e.code, &e.to_string());
         }
         drop(ledger);
-        let tx_hash = util::sha256_hex(format!("wd:{withdrawal_id}:{}", amount.to_canonical()).as_bytes());
+        let tx_hash =
+            util::sha256_hex(format!("wd:{withdrawal_id}:{}", amount.to_canonical()).as_bytes());
         if let Some(w) = state.withdrawals.write().unwrap().get_mut(&withdrawal_id) {
             w.state = WithdrawalState::Broadcast;
             w.tx_hash = Some(tx_hash.clone());

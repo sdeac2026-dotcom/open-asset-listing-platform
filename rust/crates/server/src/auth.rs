@@ -40,7 +40,12 @@ fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32]
 pub fn hash_password(password: &str, salt_hex: &str) -> String {
     let salt = hex::decode(salt_hex).expect("salt hex");
     let dk = pbkdf2_hmac_sha256(password.as_bytes(), &salt, PBKDF2_ITERATIONS);
-    format!("pbkdf2${}${}${}", PBKDF2_ITERATIONS, salt_hex, hex::encode(dk))
+    format!(
+        "pbkdf2${}${}${}",
+        PBKDF2_ITERATIONS,
+        salt_hex,
+        hex::encode(dk)
+    )
 }
 
 /// Constant-time comparison.
@@ -64,7 +69,9 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     if iterations == 0 {
         return false;
     }
-    let Ok(salt) = hex::decode(parts[2]) else { return false };
+    let Ok(salt) = hex::decode(parts[2]) else {
+        return false;
+    };
     let dk = pbkdf2_hmac_sha256(password.as_bytes(), &salt, iterations);
     let stored_dk = hex::decode(parts[3]).unwrap_or_default();
     ct_eq(&dk, &stored_dk)
@@ -268,7 +275,10 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert_ne!(a, d);
-        assert_eq!(parse_hmac_header("HMAC kid123:abcdef").unwrap(), ("kid123".into(), "abcdef".into()));
+        assert_eq!(
+            parse_hmac_header("HMAC kid123:abcdef").unwrap(),
+            ("kid123".into(), "abcdef".into())
+        );
         assert!(parse_hmac_header("Bearer xyz").is_none());
     }
 }

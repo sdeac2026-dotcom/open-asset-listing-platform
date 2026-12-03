@@ -2,17 +2,17 @@
 //! and authentication. JSON bodies, ISO-8601 UTC timestamps, exact decimal
 //! strings, cursor-based pagination, idempotency keys on mutating calls.
 
-use crate::auth::{parse_hmac_header, api_sign, Scope};
+use crate::auth::{api_sign, parse_hmac_header, Scope};
 use crate::model::*;
 use crate::state::{AppState, Candle, OrderView, TradeView};
 use crate::util;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use hmac::Mac as _;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use engine::Decimal;
+use hmac::Mac as _;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -37,7 +37,10 @@ pub fn api_router() -> Router<Arc<AppState>> {
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/logout", post(logout))
         .route("/v1/auth/sessions", get(list_sessions))
-        .route("/v1/auth/sessions/{id}", axum::routing::delete(revoke_session))
+        .route(
+            "/v1/auth/sessions/{id}",
+            axum::routing::delete(revoke_session),
+        )
         .route("/v1/auth/totp/enroll", post(totp_enroll))
         .route("/v1/auth/api-keys", post(create_api_key))
         // Trading (FR-T, Table 12).
@@ -52,7 +55,11 @@ pub fn api_router() -> Router<Arc<AppState>> {
 }
 
 pub fn err(status: StatusCode, code: &str, detail: &str) -> Response {
-    (status, Json(json!({ "error": { "code": code, "detail": detail } }))).into_response()
+    (
+        status,
+        Json(json!({ "error": { "code": code, "detail": detail } })),
+    )
+        .into_response()
 }
 
 pub fn ok(body: serde_json::Value) -> Response {
@@ -76,7 +83,11 @@ async fn readyz(State(state): State<Arc<AppState>>) -> Response {
     if engines >= markets && ledger_ok {
         ok(json!({ "ready": true, "markets": markets, "ledger": "verified" }))
     } else {
-        err(StatusCode::SERVICE_UNAVAILABLE, "not_ready", "engines or ledger not ready")
+        err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            "engines or ledger not ready",
+        )
     }
 }
 
@@ -104,7 +115,10 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
     text.push_str(&format!("oalp_reconciliation_breaks {breaks}\n"));
     text.push_str("# TYPE oalp_ws_clients gauge\n");
     text.push_str(&format!("oalp_ws_clients {hub_clients}\n"));
-    text.push_str(&format!("oalp_uptime_seconds {}\n", (util::epoch_ms() - state.started_at) / 1000));
+    text.push_str(&format!(
+        "oalp_uptime_seconds {}\n",
+        (util::epoch_ms() - state.started_at) / 1000
+    ));
     (
         StatusCode::OK,
         [("content-type", "text/plain; version=0.0.4")],
@@ -119,11 +133,8 @@ async fn metrics(State(state): State<Arc<AppState>>) -> Response {
 
 async fn list_assets(State(state): State<Arc<AppState>>) -> Response {
     let registry = state.registry.read().unwrap();
-    let mut assets: Vec<serde_json::Value> = registry
-        .assets
-        .values()
-        .map(public_asset_view)
-        .collect();
+    let mut assets: Vec<serde_json::Value> =
+        registry.assets.values().map(public_asset_view).collect();
     assets.sort_by(|a, b| a["symbol"].as_str().cmp(&b["symbol"].as_str()));
     ok(json!({ "assets": assets }))
 }
@@ -199,7 +210,9 @@ struct DepthQuery {
     level: usize,
 }
 
-fn default_levels() -> usize { 25 }
+fn default_levels() -> usize {
+    25
+}
 
 async fn market_depth(
     State(state): State<Arc<AppState>>,
@@ -235,7 +248,9 @@ struct CursorQuery {
     limit: usize,
 }
 
-fn default_limit() -> usize { 100 }
+fn default_limit() -> usize {
+    100
+}
 
 async fn market_trades(
     State(state): State<Arc<AppState>>,
@@ -244,7 +259,11 @@ async fn market_trades(
 ) -> Response {
     let md = state.market_data.lock().unwrap();
     let Some(trades) = md.trades.get(&id) else {
-        return err(StatusCode::NOT_FOUND, "market_not_found", "no trades for market");
+        return err(
+            StatusCode::NOT_FOUND,
+            "market_not_found",
+            "no trades for market",
+        );
     };
     // Cursor pagination: trades are newest-last; return from cursor forward.
     let after = q.cursor.unwrap_or(0);
@@ -273,13 +292,17 @@ struct CandleQuery {
     end: Option<u64>,
 }
 
-fn default_interval() -> String { "1m".into() }
-fn default_candles() -> usize { 200 }
+fn default_interval() -> String {
+    "1m".into()
+}
+fn default_candles() -> usize {
+    200
+}
 
 async fn market_candles(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Query(q): Query< CandleQuery>,
+    Query(q): Query<CandleQuery>,
 ) -> Response {
     let minutes = match q.interval.as_str() {
         "1m" => 1,
@@ -287,7 +310,13 @@ async fn market_candles(
         "15m" => 15,
         "1h" => 60,
         "1d" => 1440,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_interval", "interval must be 1m|5m|15m|1h|1d"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_interval",
+                "interval must be 1m|5m|15m|1h|1d",
+            )
+        }
     };
     // Aggregate minute candles into the requested bucket.
     let md = state.market_data.lock().unwrap();
@@ -322,7 +351,10 @@ async fn market_candles(
                     (l, cl) => l.or(cl),
                 };
                 agg.close = candle.close.clone();
-                agg.volume = agg.volume.checked_add(&candle.volume).unwrap_or(agg.volume.clone());
+                agg.volume = agg
+                    .volume
+                    .checked_add(&candle.volume)
+                    .unwrap_or(agg.volume.clone());
                 agg.quote_volume = agg
                     .quote_volume
                     .checked_add(&candle.quote_volume)
@@ -379,7 +411,13 @@ async fn market_trades_export(
     }
     (
         StatusCode::OK,
-        [("content-type", "text/csv".to_string()), ("content-disposition", format!("attachment; filename=\"{id}-trades.csv\""))],
+        [
+            ("content-type", "text/csv".to_string()),
+            (
+                "content-disposition",
+                format!("attachment; filename=\"{id}-trades.csv\""),
+            ),
+        ],
         csv,
     )
         .into_response()
@@ -423,7 +461,7 @@ async fn transparency(State(state): State<Arc<AppState>>) -> Response {
         })
         .collect();
     let volumes: std::collections::HashMap<String, String> = {
-            let md = state.market_data.lock().unwrap();
+        let md = state.market_data.lock().unwrap();
         md.rolling_volume_quote
             .iter()
             .map(|(k, v)| (k.clone(), v.to_canonical()))
@@ -491,7 +529,9 @@ async fn transparency_recon(State(state): State<Arc<AppState>>) -> Response {
     let recon = state.recon_status.lock().unwrap().clone();
     match recon {
         Some(v) => ok(v),
-        None => ok(json!({ "status": "no_cycle_completed", "ts": util::iso8601(util::epoch_ms()) })),
+        None => {
+            ok(json!({ "status": "no_cycle_completed", "ts": util::iso8601(util::epoch_ms()) }))
+        }
     }
 }
 
@@ -511,24 +551,48 @@ async fn login(
     Json(body): Json<LoginBody>,
 ) -> Response {
     // Onboarding freeze (FR-M2).
-    if state.onboarding_frozen.load(std::sync::atomic::Ordering::SeqCst)
+    if state
+        .onboarding_frozen
+        .load(std::sync::atomic::Ordering::SeqCst)
         && !account_exists(&state, &body.username)
     {
-        return err(StatusCode::FORBIDDEN, "onboarding_frozen", "new logins are frozen");
+        return err(
+            StatusCode::FORBIDDEN,
+            "onboarding_frozen",
+            "new logins are frozen",
+        );
     }
     let account_id = {
         let names = state.accounts_by_name.read().unwrap();
         names.get(&body.username).copied()
     };
     let Some(account_id) = account_id else {
-        return err(StatusCode::UNAUTHORIZED, "bad_credentials", "unknown username or wrong password");
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "bad_credentials",
+            "unknown username or wrong password",
+        );
     };
-    let account = state.accounts.read().unwrap().get(&account_id).cloned().unwrap();
+    let account = state
+        .accounts
+        .read()
+        .unwrap()
+        .get(&account_id)
+        .cloned()
+        .unwrap();
     if !crate::auth::verify_password(&body.password, &account.password_hash) {
-        return err(StatusCode::UNAUTHORIZED, "bad_credentials", "unknown username or wrong password");
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "bad_credentials",
+            "unknown username or wrong password",
+        );
     }
     if account.status == AccountStatus::Quarantined {
-        return err(StatusCode::FORBIDDEN, "account_quarantined", "pending compliance review");
+        return err(
+            StatusCode::FORBIDDEN,
+            "account_quarantined",
+            "pending compliance review",
+        );
     }
     let token = util::random_token(24);
     let user_agent = headers
@@ -536,9 +600,10 @@ async fn login(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("unknown")
         .to_string();
-    let session = state
-        .sessions
-        .create(&body.username, &user_agent, token.clone(), util::epoch_ms());
+    let session =
+        state
+            .sessions
+            .create(&body.username, &user_agent, token.clone(), util::epoch_ms());
     ok(json!({
         "session_token": token,
         "session_id": session.id,
@@ -551,25 +616,27 @@ async fn login(
 }
 
 fn account_exists(state: &Arc<AppState>, username: &str) -> bool {
-    state.accounts_by_name.read().unwrap().contains_key(username)
+    state
+        .accounts_by_name
+        .read()
+        .unwrap()
+        .contains_key(username)
 }
 
-async fn logout(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if let Some(token) = bearer_token(&headers) {
         state.sessions.revoke(&token);
     }
     ok(json!({ "status": "logged_out" }))
 }
 
-async fn list_sessions(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn list_sessions(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some((account_id, _)) = authenticate(&state, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthenticated", "session or api key required");
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "session or api key required",
+        );
     };
     // Sessions for this account (mapped by username).
     let username = state
@@ -603,12 +670,20 @@ async fn revoke_session(
     Path(id): Path<u64>,
 ) -> Response {
     let Some((account_id, _)) = authenticate(&state, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthenticated", "session or api key required");
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "session or api key required",
+        );
     };
     // Only sessions of the same account can be revoked (FR-A6).
     let target = state.sessions.list().into_iter().find(|s| s.id == id);
     let Some(target) = target else {
-        return err(StatusCode::NOT_FOUND, "session_not_found", "no such session");
+        return err(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            "no such session",
+        );
     };
     let owner = state
         .accounts
@@ -618,12 +693,20 @@ async fn revoke_session(
         .map(|a| a.username.clone())
         .unwrap_or_default();
     if target.username != owner {
-        return err(StatusCode::FORBIDDEN, "not_owner", "session belongs to another account");
+        return err(
+            StatusCode::FORBIDDEN,
+            "not_owner",
+            "session belongs to another account",
+        );
     }
     if state.sessions.revoke_id(id) {
         ok(json!({ "status": "revoked", "session_id": id }))
     } else {
-        err(StatusCode::NOT_FOUND, "session_not_found", "already revoked")
+        err(
+            StatusCode::NOT_FOUND,
+            "session_not_found",
+            "already revoked",
+        )
     }
 }
 
@@ -639,7 +722,11 @@ async fn totp_enroll(
     _body: Option<Json<TotpBody>>,
 ) -> Response {
     let Some((account_id, _)) = authenticate(&state, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthenticated", "session or api key required");
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "session or api key required",
+        );
     };
     let secret = util::random_token(10); // 10 bytes -> 20 hex chars
     let b32 = crate::auth::base32_encode(&hex::decode(&secret).unwrap_or_default());
@@ -651,7 +738,11 @@ async fn totp_enroll(
             "otpauth_uri": format!("otpauth://totp/oalp:{0}?secret={b32}&issuer=OpenAssetListing", account.username),
         }))
     } else {
-        err(StatusCode::NOT_FOUND, "account_not_found", "no such account")
+        err(
+            StatusCode::NOT_FOUND,
+            "account_not_found",
+            "no such account",
+        )
     }
 }
 
@@ -667,7 +758,11 @@ async fn create_api_key(
     Json(body): Json<CreateApiKeyBody>,
 ) -> Response {
     let Some((account_id, _)) = authenticate(&state, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthenticated", "session required");
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "session required",
+        );
     };
     // TOTP is mandatory for API key creation (FR-A4).
     let secret = {
@@ -678,10 +773,18 @@ async fn create_api_key(
             .unwrap_or_default()
     };
     if secret.is_empty() {
-        return err(StatusCode::FORBIDDEN, "totp_not_enrolled", "enroll 2FA first");
+        return err(
+            StatusCode::FORBIDDEN,
+            "totp_not_enrolled",
+            "enroll 2FA first",
+        );
     }
     if !crate::auth::totp_verify(&secret, &body.totp_code, util::epoch_ms() / 1000) {
-        return err(StatusCode::FORBIDDEN, "totp_invalid", "invalid second factor");
+        return err(
+            StatusCode::FORBIDDEN,
+            "totp_invalid",
+            "invalid second factor",
+        );
     }
     // Institutional accounts only (FR-A1).
     let tier = state
@@ -692,7 +795,11 @@ async fn create_api_key(
         .map(|a| a.tier)
         .unwrap_or(AccountTier::Unverified);
     if tier != AccountTier::Institutional {
-        return err(StatusCode::FORBIDDEN, "tier_not_permitted", "API keys require institutional tier");
+        return err(
+            StatusCode::FORBIDDEN,
+            "tier_not_permitted",
+            "API keys require institutional tier",
+        );
     }
     let mut scopes = Vec::new();
     for s in &body.scopes {
@@ -700,7 +807,13 @@ async fn create_api_key(
             "read" => scopes.push(Scope::Read),
             "trade" => scopes.push(Scope::Trade),
             "withdraw" => scopes.push(Scope::Withdraw),
-            _ => return err(StatusCode::BAD_REQUEST, "bad_scope", "scopes must be read|trade|withdraw"),
+            _ => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "bad_scope",
+                    "scopes must be read|trade|withdraw",
+                )
+            }
         }
     }
     if scopes.is_empty() {
@@ -716,8 +829,19 @@ async fn create_api_key(
         created_at: util::epoch_ms(),
         rotated_at: util::epoch_ms(),
     };
-    state.api_keys.write().unwrap().insert(key_id.clone(), api_key);
-    state.audit(&format!("account:{account_id}"), "api_key_created", &key_id, None, None, None);
+    state
+        .api_keys
+        .write()
+        .unwrap()
+        .insert(key_id.clone(), api_key);
+    state.audit(
+        &format!("account:{account_id}"),
+        "api_key_created",
+        &key_id,
+        None,
+        None,
+        None,
+    );
     // The secret is shown exactly once.
     ok(json!({
         "key_id": key_id,
@@ -739,11 +863,19 @@ pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
 
 /// Authenticate via session token or HMAC-signed API key.
 /// Returns (account_id, scopes-if-api-key).
-pub fn authenticate(state: &Arc<AppState>, headers: &HeaderMap) -> Option<(u64, Option<Vec<Scope>>)> {
+pub fn authenticate(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+) -> Option<(u64, Option<Vec<Scope>>)> {
     // Session path.
     if let Some(token) = bearer_token(headers) {
         let session = state.sessions.get(&token)?;
-        let account_id = state.accounts_by_name.read().unwrap().get(&session.username).copied()?;
+        let account_id = state
+            .accounts_by_name
+            .read()
+            .unwrap()
+            .get(&session.username)
+            .copied()?;
         return Some((account_id, None));
     }
     // API key path: Authorization: HMAC key_id:sig, X-OALP-Timestamp.
@@ -804,29 +936,52 @@ pub fn require_scope(
             "scope_insufficient",
             "api key lacks the required scope",
         )),
-        None => Err(err(StatusCode::UNAUTHORIZED, "unauthenticated", "session or api key required")),
+        None => Err(err(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "session or api key required",
+        )),
     }
 }
 
-pub fn require_session(state: &Arc<AppState>, headers: &HeaderMap) -> Result<(u64, Account), Response> {
+pub fn require_session(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+) -> Result<(u64, Account), Response> {
     match authenticate(state, headers) {
         Some((account_id, _)) => {
             let account = state.accounts.read().unwrap().get(&account_id).cloned();
             match account {
                 Some(a) => Ok((account_id, a)),
-                None => Err(err(StatusCode::UNAUTHORIZED, "account_not_found", "no such account")),
+                None => Err(err(
+                    StatusCode::UNAUTHORIZED,
+                    "account_not_found",
+                    "no such account",
+                )),
             }
         }
-        None => Err(err(StatusCode::UNAUTHORIZED, "unauthenticated", "session required")),
+        None => Err(err(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "session required",
+        )),
     }
 }
 
 /// Role-based access (FR-M1).
-pub fn require_role(state: &Arc<AppState>, headers: &HeaderMap, allowed: &[&str]) -> Result<(u64, Account), Response> {
+pub fn require_role(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    allowed: &[&str],
+) -> Result<(u64, Account), Response> {
     let (account_id, account) = require_session(state, headers)?;
     match &account.role {
         Some(role) if allowed.contains(&role.as_str()) => Ok((account_id, account)),
-        _ => Err(err(StatusCode::FORBIDDEN, "role_not_permitted", "insufficient role")),
+        _ => Err(err(
+            StatusCode::FORBIDDEN,
+            "role_not_permitted",
+            "insufficient role",
+        )),
     }
 }
 
@@ -870,30 +1025,60 @@ async fn place_order(
     let order_type = match body.order_type.as_str() {
         "limit" => engine::OrderType::Limit,
         "market" => engine::OrderType::Market,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_type", "type must be limit|market"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_type",
+                "type must be limit|market",
+            )
+        }
     };
     let tif = match body.tif.as_str() {
         "" | "gtc" => engine::TimeInForce::Gtc,
         "ioc" => engine::TimeInForce::Ioc,
         "fok" => engine::TimeInForce::Fok,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_tif", "tif must be gtc|ioc|fok"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_tif",
+                "tif must be gtc|ioc|fok",
+            )
+        }
     };
     let stp = match body.stp.as_str() {
         "" | "cancel_oldest" => engine::StpPolicy::CancelOldest,
         "cancel_newest" => engine::StpPolicy::CancelNewest,
         "cancel_both" => engine::StpPolicy::CancelBoth,
-        _ => return err(StatusCode::BAD_REQUEST, "bad_stp", "stp must be cancel_oldest|cancel_newest|cancel_both"),
+        _ => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_stp",
+                "stp must be cancel_oldest|cancel_newest|cancel_both",
+            )
+        }
     };
     let price = match &body.price {
         Some(p) => match Decimal::parse(p) {
             Ok(d) => Some(d),
-            Err(_) => return err(StatusCode::BAD_REQUEST, "bad_price", "price is not an exact decimal"),
+            Err(_) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "bad_price",
+                    "price is not an exact decimal",
+                )
+            }
         },
         None => None,
     };
     let qty = match Decimal::parse(&body.qty) {
         Ok(d) => d,
-        Err(_) => return err(StatusCode::BAD_REQUEST, "bad_qty", "qty is not an exact decimal"),
+        Err(_) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_qty",
+                "qty is not an exact decimal",
+            )
+        }
     };
     let order = engine::PlaceOrder {
         account: account_id,
@@ -935,7 +1120,11 @@ async fn cancel_order(
     };
     match state.cancel_order(account_id, &market, order_id) {
         Ok(body) => (StatusCode::OK, Json(body)).into_response(),
-        Err((status, code, detail)) => err(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), &code, &detail),
+        Err((status, code, detail)) => err(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+            &code,
+            &detail,
+        ),
     }
 }
 
@@ -970,17 +1159,15 @@ async fn list_orders(
     }))
 }
 
-async fn export_orders_csv(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn export_orders_csv(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     // FR-T9: order history + fills export; matches the API results.
     let account_id = match require_scope(&state, &headers, Scope::Read) {
         Ok(id) => id,
         Err(resp) => return resp,
     };
     let md = state.market_data.lock().unwrap();
-    let mut csv = String::from("order_id,market,side,type,tif,price,qty,filled,status,created_at\n");
+    let mut csv =
+        String::from("order_id,market,side,type,tif,price,qty,filled,status,created_at\n");
     if let Some(by_account) = md.account_orders.get(&account_id) {
         for (market, ids) in by_account {
             for id in ids {
@@ -1004,16 +1191,19 @@ async fn export_orders_csv(
     }
     (
         StatusCode::OK,
-        [("content-type", "text/csv".to_string()), ("content-disposition", "attachment; filename=\"orders.csv\"".to_string())],
+        [
+            ("content-type", "text/csv".to_string()),
+            (
+                "content-disposition",
+                "attachment; filename=\"orders.csv\"".to_string(),
+            ),
+        ],
         csv,
     )
         .into_response()
 }
 
-async fn balances(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn balances(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let account_id = match require_scope(&state, &headers, Scope::Read) {
         Ok(id) => id,
         Err(resp) => return resp,
@@ -1029,7 +1219,9 @@ async fn balances(
         if !balance.is_zero() {
             let reserved = {
                 let r = state.reservations.lock().unwrap();
-                r.get(&(account_id, symbol.clone())).cloned().unwrap_or(Decimal::zero())
+                r.get(&(account_id, symbol.clone()))
+                    .cloned()
+                    .unwrap_or(Decimal::zero())
             };
             out.push(json!({
                 "asset": symbol,
@@ -1076,14 +1268,28 @@ async fn create_withdrawal(
         .map(|a| a.totp_secret.clone())
         .unwrap_or_default();
     if secret.is_empty() {
-        return err(StatusCode::FORBIDDEN, "totp_not_enrolled", "enroll 2FA before withdrawing");
+        return err(
+            StatusCode::FORBIDDEN,
+            "totp_not_enrolled",
+            "enroll 2FA before withdrawing",
+        );
     }
     if !crate::auth::totp_verify(&secret, &body.totp_code, util::epoch_ms() / 1000) {
-        return err(StatusCode::FORBIDDEN, "totp_invalid", "invalid second factor");
+        return err(
+            StatusCode::FORBIDDEN,
+            "totp_invalid",
+            "invalid second factor",
+        );
     }
     let amount = match Decimal::parse(&body.amount) {
         Ok(d) => d,
-        Err(_) => return err(StatusCode::BAD_REQUEST, "bad_amount", "amount is not an exact decimal"),
+        Err(_) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "bad_amount",
+                "amount is not an exact decimal",
+            )
+        }
     };
     // Idempotency (FR-W8): the same key returns the original withdrawal.
     let idem = if body.idem.is_empty() {
@@ -1100,7 +1306,16 @@ async fn create_withdrawal(
             }
         }
     }
-    let result = crate::admin::create_withdrawal_inner(&state, account_id, &body.asset, amount, &body.destination, body.memo.clone(), &idem).await;
+    let result = crate::admin::create_withdrawal_inner(
+        &state,
+        account_id,
+        &body.asset,
+        amount,
+        &body.destination,
+        body.memo.clone(),
+        &idem,
+    )
+    .await;
     result
 }
 
@@ -1120,10 +1335,7 @@ fn withdrawal_view(w: &Withdrawal) -> serde_json::Value {
     })
 }
 
-async fn transfers(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Response {
+async fn transfers(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let account_id = match require_scope(&state, &headers, Scope::Read) {
         Ok(id) => id,
         Err(resp) => return resp,

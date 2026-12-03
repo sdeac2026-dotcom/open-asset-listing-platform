@@ -19,7 +19,9 @@
 
 #![no_std]
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Bytes, BytesN, Env, String, Symbol, Vec};
+use soroban_sdk::{
+    contract, contractimpl, contracttype, Address, Bytes, BytesN, Env, String, Symbol, Vec,
+};
 
 /// Guard macro: revert the contract with a stable contract-error code
 /// when the condition is not met. Uses the `env` binding in scope.
@@ -120,7 +122,8 @@ impl ListingRegistry {
         );
         require!(env, !admins.is_empty(), ERR_NOT_ADMIN);
         env.storage().persistent().set(&DataKey::Admins, &admins);
-        env.events().publish((Symbol::new(&env, "registry_initialized"),), admins.len());
+        env.events()
+            .publish((Symbol::new(&env, "registry_initialized"),), admins.len());
     }
 
     /// Submit a listing application with the issuer's onchain proof of
@@ -163,7 +166,8 @@ impl ListingRegistry {
         }
         message.push_back(b':');
         message.append(&nonce);
-        env.crypto().ed25519_verify(&issuer_pk, &message, &signature);
+        env.crypto()
+            .ed25519_verify(&issuer_pk, &message, &signature);
 
         // Duplicate protection: (code, issuer) must be a new listing.
         let count: u32 = env
@@ -202,7 +206,9 @@ impl ListingRegistry {
             verified_at: 0,
             approved_at: 0,
         };
-        env.storage().persistent().set(&DataKey::Listing(id), &listing);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(id), &listing);
         env.storage().persistent().set(&DataKey::ListingCount, &id);
         env.events()
             .publish((Symbol::new(&env, "listing_submitted"), id), (code, issuer));
@@ -223,11 +229,11 @@ impl ListingRegistry {
         listing.state = State::Verified;
         listing.verified_by = Some(officer.clone());
         listing.verified_at = env.ledger().timestamp();
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish(
-            (Symbol::new(&env, "listing_verified"), listing_id),
-            officer,
-        );
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events()
+            .publish((Symbol::new(&env, "listing_verified"), listing_id), officer);
     }
 
     /// Dual-control approval (FR-L5): the approver must be an admin who is
@@ -243,14 +249,22 @@ impl ListingRegistry {
             .unwrap();
         require!(env, listing.state == State::Verified, ERR_BAD_STATE);
         let verifier = listing.verified_by.clone();
-        require!(env, verifier.map(|v| v != approver).unwrap_or(false),
-            ERR_DUAL_CONTROL);
+        require!(
+            env,
+            verifier.map(|v| v != approver).unwrap_or(false),
+            ERR_DUAL_CONTROL
+        );
         listing.state = State::Active;
         listing.tier = Tier::Pilot;
         listing.approved_by = Some(approver.clone());
         listing.approved_at = env.ledger().timestamp();
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish((Symbol::new(&env, "listing_approved"), listing_id), approver);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events().publish(
+            (Symbol::new(&env, "listing_approved"), listing_id),
+            approver,
+        );
     }
 
     /// Tier transitions while active (FR-L4): pilot (post-only) <-> public.
@@ -264,8 +278,13 @@ impl ListingRegistry {
             .unwrap();
         require!(env, listing.state == State::Active, ERR_BAD_STATE);
         listing.tier = tier;
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish((Symbol::new(&env, "listing_tier_changed"), listing_id), tier);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events().publish(
+            (Symbol::new(&env, "listing_tier_changed"), listing_id),
+            tier,
+        );
     }
 
     /// Suspend: trading halts, withdrawals continue (FR-L7).
@@ -277,11 +296,19 @@ impl ListingRegistry {
             .persistent()
             .get(&DataKey::Listing(listing_id))
             .unwrap();
-        require!(env, listing.state == State::Active || listing.state == State::Suspended,
-            ERR_BAD_STATE);
+        require!(
+            env,
+            listing.state == State::Active || listing.state == State::Suspended,
+            ERR_BAD_STATE
+        );
         listing.state = State::Suspended;
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish((Symbol::new(&env, "listing_suspended"), listing_id), officer);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events().publish(
+            (Symbol::new(&env, "listing_suspended"), listing_id),
+            officer,
+        );
     }
 
     /// Reinstate a suspended listing to active trading.
@@ -295,8 +322,13 @@ impl ListingRegistry {
             .unwrap();
         require!(env, listing.state == State::Suspended, ERR_BAD_STATE);
         listing.state = State::Active;
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish((Symbol::new(&env, "listing_reactivated"), listing_id), officer);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events().publish(
+            (Symbol::new(&env, "listing_reactivated"), listing_id),
+            officer,
+        );
     }
 
     /// Step 1 of delisting: any admin requests it (FR-L7, final state).
@@ -311,8 +343,11 @@ impl ListingRegistry {
         require!(env, listing.state != State::Delisted, ERR_BAD_STATE);
         listing.state = State::DelistPending;
         listing.delist_requested_by = Some(officer.clone());
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish((Symbol::new(&env, "delist_requested"), listing_id), officer);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events()
+            .publish((Symbol::new(&env, "delist_requested"), listing_id), officer);
     }
 
     /// Step 2 of delisting: a DIFFERENT admin confirms. Delisting is final.
@@ -326,11 +361,19 @@ impl ListingRegistry {
             .unwrap();
         require!(env, listing.state == State::DelistPending, ERR_BAD_STATE);
         let requester = listing.delist_requested_by.clone();
-        require!(env, requester.map(|r| r != confirmer).unwrap_or(false),
-            ERR_DUAL_CONTROL);
+        require!(
+            env,
+            requester.map(|r| r != confirmer).unwrap_or(false),
+            ERR_DUAL_CONTROL
+        );
         listing.state = State::Delisted;
-        env.storage().persistent().set(&DataKey::Listing(listing_id), &listing);
-        env.events().publish((Symbol::new(&env, "listing_delisted"), listing_id), confirmer);
+        env.storage()
+            .persistent()
+            .set(&DataKey::Listing(listing_id), &listing);
+        env.events().publish(
+            (Symbol::new(&env, "listing_delisted"), listing_id),
+            confirmer,
+        );
     }
 
     /// Read a listing (public view; the transparency page reads this too).
@@ -352,22 +395,15 @@ impl ListingRegistry {
     pub fn add_admin(env: Env, admin: Address, new_admin: Address) {
         admin.require_auth();
         require!(env, Self::is_admin(&env, &admin), ERR_NOT_ADMIN);
-        let mut admins: Vec<Address> = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Admins)
-            .unwrap();
+        let mut admins: Vec<Address> = env.storage().persistent().get(&DataKey::Admins).unwrap();
         admins.push_back(new_admin.clone());
         env.storage().persistent().set(&DataKey::Admins, &admins);
-        env.events().publish((Symbol::new(&env, "admin_added"),), new_admin);
+        env.events()
+            .publish((Symbol::new(&env, "admin_added"),), new_admin);
     }
 
     fn is_admin(env: &Env, address: &Address) -> bool {
-        let admins: Vec<Address> = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Admins)
-            .unwrap();
+        let admins: Vec<Address> = env.storage().persistent().get(&DataKey::Admins).unwrap();
         admins.iter().any(|a| a == *address)
     }
 }
@@ -392,7 +428,12 @@ mod tests {
         (env, client)
     }
 
-    fn signed_nonce(env: &Env, seed: &[u8; 32], code: &str, nonce: &str) -> (BytesN<32>, Bytes, BytesN<64>) {
+    fn signed_nonce(
+        env: &Env,
+        seed: &[u8; 32],
+        code: &str,
+        nonce: &str,
+    ) -> (BytesN<32>, Bytes, BytesN<64>) {
         let sk = SigningKey::from_bytes(seed);
         let message = format!("{code}:{nonce}");
         let sig: Signature = sk.sign(message.as_bytes());
@@ -402,7 +443,13 @@ mod tests {
         (pk, nonce_b, sig_b)
     }
 
-    fn submit(env: &Env, client: &ListingRegistryClient, seed: &[u8; 32], code: &str, nonce: &str) -> u32 {
+    fn submit(
+        env: &Env,
+        client: &ListingRegistryClient,
+        seed: &[u8; 32],
+        code: &str,
+        nonce: &str,
+    ) -> u32 {
         let submitter = Address::generate(env);
         let (pk, nonce_b, sig) = signed_nonce(env, seed, code, nonce);
         client.submit_application(
@@ -410,7 +457,10 @@ mod tests {
             &String::from_str(env, code),
             &String::from_str(env, "GTESTISSUERACCOUNT"),
             &String::from_str(env, "issuer.example.com"),
-            &String::from_str(env, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            &String::from_str(
+                env,
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
             &pk,
             &nonce_b,
             &sig,
@@ -421,10 +471,9 @@ mod tests {
         let seed: [u8; 32] = [7u8; 32];
         let id = submit(env, client, &seed, "TEST", "nonce-1");
         // Verified by admin 1, approved by admin 2 (dual control).
-        let admins: Vec<Address> = env
-            .as_contract(&client.address, || {
-                env.storage().persistent().get(&DataKey::Admins).unwrap()
-            });
+        let admins: Vec<Address> = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::Admins).unwrap()
+        });
         client.record_verification(&admins.get(0).unwrap(), &id);
         client.approve(&admins.get(1).unwrap(), &id);
         id
@@ -483,10 +532,9 @@ mod tests {
         let (env, client) = setup();
         let seed: [u8; 32] = [7u8; 32];
         let id = submit(&env, &client, &seed, "TEST", "nonce-1");
-        let admins: Vec<Address> = env
-            .as_contract(&client.address, || {
-                env.storage().persistent().get(&DataKey::Admins).unwrap()
-            });
+        let admins: Vec<Address> = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::Admins).unwrap()
+        });
         client.record_verification(&admins.get(0).unwrap(), &id);
         // The verifier themselves cannot approve.
         let res = client.try_approve(&admins.get(0).unwrap(), &id);
@@ -502,10 +550,9 @@ mod tests {
         let id = full_pipeline(&env, &client);
         assert_eq!(client.get_listing(&id).state, State::Active);
         // Tier change pilot -> public.
-        let admins: Vec<Address> = env
-            .as_contract(&client.address, || {
-                env.storage().persistent().get(&DataKey::Admins).unwrap()
-            });
+        let admins: Vec<Address> = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::Admins).unwrap()
+        });
         client.set_tier(&admins.get(0).unwrap(), &id, &Tier::Public);
         assert_eq!(client.get_listing(&id).tier, Tier::Public);
     }
@@ -514,10 +561,9 @@ mod tests {
     fn fr_l7_suspension_and_delisting_are_distinct() {
         let (env, client) = setup();
         let id = full_pipeline(&env, &client);
-        let admins: Vec<Address> = env
-            .as_contract(&client.address, || {
-                env.storage().persistent().get(&DataKey::Admins).unwrap()
-            });
+        let admins: Vec<Address> = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::Admins).unwrap()
+        });
         // Suspension is reversible: active -> suspended -> active.
         client.suspend(&admins.get(0).unwrap(), &id);
         assert_eq!(client.get_listing(&id).state, State::Suspended);
@@ -545,18 +591,23 @@ mod tests {
         assert_eq!(id1, 1);
         assert_eq!(id2, 2);
         assert_eq!(client.listing_count(), 2);
-        assert_eq!(client.get_listing(&id1).code, String::from_str(&env, "AAAA"));
-        assert_eq!(client.get_listing(&id2).code, String::from_str(&env, "BBBB"));
+        assert_eq!(
+            client.get_listing(&id1).code,
+            String::from_str(&env, "AAAA")
+        );
+        assert_eq!(
+            client.get_listing(&id2).code,
+            String::from_str(&env, "BBBB")
+        );
     }
 
     #[test]
     fn admins_can_grow_and_audit_trail_is_public() {
         let (env, client) = setup();
         let new_admin = Address::generate(&env);
-        let admins: Vec<Address> = env
-            .as_contract(&client.address, || {
-                env.storage().persistent().get(&DataKey::Admins).unwrap()
-            });
+        let admins: Vec<Address> = env.as_contract(&client.address, || {
+            env.storage().persistent().get(&DataKey::Admins).unwrap()
+        });
         client.add_admin(&admins.get(0).unwrap(), &new_admin);
         // The new admin can immediately act.
         let id = submit(&env, &client, &[7u8; 32], "TEST", "nonce-9");

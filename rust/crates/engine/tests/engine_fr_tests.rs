@@ -13,7 +13,11 @@ fn cfg() -> MarketConfig {
         base_scale: 7,
         quote_scale: 7,
         status: MarketStatus::Open,
-        fee_schedule: FeeSchedule { schedule_id: 1, maker_bps: 10, taker_bps: 20 },
+        fee_schedule: FeeSchedule {
+            schedule_id: 1,
+            maker_bps: 10,
+            taker_bps: 20,
+        },
     }
 }
 
@@ -58,7 +62,9 @@ fn new_core() -> MatchingCore {
 #[test]
 fn fr_t1_gtc_limit_rests_on_book() {
     let mut e = new_core();
-    let out = e.place(limit(1, Side::Bid, "0.0950000", "10.0000000", 1)).unwrap();
+    let out = e
+        .place(limit(1, Side::Bid, "0.0950000", "10.0000000", 1))
+        .unwrap();
     assert_eq!(out.status, OrderStatus::Open);
     assert_eq!(out.remaining.to_canonical(), "10.0000000");
     assert_eq!(out.fills, 0);
@@ -72,7 +78,8 @@ fn fr_t1_gtc_limit_rests_on_book() {
 #[test]
 fn fr_t1_post_only_rejects_crossing_and_rests_non_crossing() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "10.0000000", 1))
+        .unwrap();
     // Crossing post-only must reject before any execution.
     let mut po = limit(2, Side::Bid, "0.1000000", "5.0000000", 2);
     po.post_only = true;
@@ -88,7 +95,8 @@ fn fr_t1_post_only_rejects_crossing_and_rests_non_crossing() {
 #[test]
 fn fr_t1_ioc_cancels_remainder() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "10.0000000", 1))
+        .unwrap();
     // IOC bids 12 against 10 available: fills 10, cancels the 2 remainder.
     let mut ioc = limit(2, Side::Bid, "0.1000000", "12.0000000", 2);
     ioc.tif = TimeInForce::Ioc;
@@ -96,7 +104,7 @@ fn fr_t1_ioc_cancels_remainder() {
     assert_eq!(out.filled.to_canonical(), "10.0000000");
     assert_eq!(out.status, OrderStatus::Canceled);
     assert_eq!(out.remaining.to_canonical(), "2.0000000"); // canceled, not resting
-    // Nothing rests on either side.
+                                                           // Nothing rests on either side.
     let (bids, asks) = e.depth(10);
     assert!(bids.is_empty());
     assert!(asks.is_empty());
@@ -105,8 +113,10 @@ fn fr_t1_ioc_cancels_remainder() {
 #[test]
 fn fr_t1_fok_fills_fully_or_rejects_cleanly() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "6.0000000", 1)).unwrap();
-    e.place(limit(1, Side::Ask, "0.1010000", "6.0000000", 2)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "6.0000000", 1))
+        .unwrap();
+    e.place(limit(1, Side::Ask, "0.1010000", "6.0000000", 2))
+        .unwrap();
     // Insufficient total liquidity: 12 available, 20 wanted.
     let mut fok = limit(2, Side::Bid, "0.1020000", "20.0000000", 3);
     fok.tif = TimeInForce::Fok;
@@ -116,7 +126,7 @@ fn fr_t1_fok_fills_fully_or_rejects_cleanly() {
     let (_, asks) = e.depth(10);
     assert_eq!(asks[0].qty.to_canonical(), "6.0000000");
     assert!(e.get_order(3).is_none()); // id 3 was never accepted
-    // Sufficient liquidity: fills fully across two levels.
+                                       // Sufficient liquidity: fills fully across two levels.
     let mut fok2 = limit(2, Side::Bid, "0.1020000", "11.0000000", 4);
     fok2.tif = TimeInForce::Fok;
     let out = e.place(fok2).unwrap();
@@ -128,8 +138,10 @@ fn fr_t1_fok_fills_fully_or_rejects_cleanly() {
 #[test]
 fn fr_t1_market_order_fills_best_first_and_cancels_remainder() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1010000", "5.0000000", 1)).unwrap();
-    e.place(limit(2, Side::Ask, "0.1000000", "5.0000000", 2)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1010000", "5.0000000", 1))
+        .unwrap();
+    e.place(limit(2, Side::Ask, "0.1000000", "5.0000000", 2))
+        .unwrap();
     // Market bid 12 against 10 available: fills 5 at best (0.1000) then 5
     // at 0.1010, cancels the 2 remainder.
     let out = e.place(market(3, Side::Bid, "12.0000000", 3)).unwrap();
@@ -155,10 +167,15 @@ fn fr_t1_market_order_on_empty_book_rejects() {
 fn fr_t2_time_priority_fifo_within_price_level() {
     let mut e = new_core();
     // Three bids at the same price, accounts 10, 11, 12, in arrival order.
-    e.place(limit(10, Side::Bid, "0.1000000", "5.0000000", 1)).unwrap();
-    e.place(limit(11, Side::Bid, "0.1000000", "5.0000000", 2)).unwrap();
-    e.place(limit(12, Side::Bid, "0.1000000", "5.0000000", 3)).unwrap();
-    let out = e.place(limit(99, Side::Ask, "0.1000000", "12.0000000", 4)).unwrap();
+    e.place(limit(10, Side::Bid, "0.1000000", "5.0000000", 1))
+        .unwrap();
+    e.place(limit(11, Side::Bid, "0.1000000", "5.0000000", 2))
+        .unwrap();
+    e.place(limit(12, Side::Bid, "0.1000000", "5.0000000", 3))
+        .unwrap();
+    let out = e
+        .place(limit(99, Side::Ask, "0.1000000", "12.0000000", 4))
+        .unwrap();
     // Order 10 fills first (5), then 11 (5), then 12 (2).
     assert_eq!(out.filled.to_canonical(), "12.0000000");
     assert!(e.get_order(1).unwrap().status == OrderStatus::Filled);
@@ -169,9 +186,13 @@ fn fr_t2_time_priority_fifo_within_price_level() {
 #[test]
 fn fr_t2_price_beats_time() {
     let mut e = new_core();
-    e.place(limit(1, Side::Bid, "0.0990000", "10.0000000", 1)).unwrap(); // earlier, worse
-    e.place(limit(2, Side::Bid, "0.1000000", "10.0000000", 2)).unwrap(); // later, better
-    let _out = e.place(limit(9, Side::Ask, "0.0990000", "10.0000000", 3)).unwrap();
+    e.place(limit(1, Side::Bid, "0.0990000", "10.0000000", 1))
+        .unwrap(); // earlier, worse
+    e.place(limit(2, Side::Bid, "0.1000000", "10.0000000", 2))
+        .unwrap(); // later, better
+    let _out = e
+        .place(limit(9, Side::Ask, "0.0990000", "10.0000000", 3))
+        .unwrap();
     // The better-priced later bid must fill first.
     assert_eq!(e.get_order(2).unwrap().status, OrderStatus::Filled);
     assert_eq!(e.get_order(1).unwrap().status, OrderStatus::Open);
@@ -183,14 +204,28 @@ fn fr_t2_replay_reproduces_identical_fills_and_book() {
     // identical fills." Build a non-trivial session, then replay.
     let mut e = new_core();
     let cmds: Vec<Command> = vec![
-        Command::Place { order: limit(1, Side::Bid, "0.1000000", "10.0000000", 1) },
-        Command::Place { order: limit(2, Side::Bid, "0.1010000", "7.0000000", 2) },
-        Command::Place { order: limit(3, Side::Ask, "0.1020000", "9.0000000", 3) },
-        Command::Place { order: limit(4, Side::Bid, "0.1000000", "3.0000000", 4) },
-        Command::Place { order: limit(5, Side::Ask, "0.1010000", "8.0000000", 5) },
-        Command::Place { order: limit(6, Side::Bid, "0.1030000", "15.0000000", 6) },
+        Command::Place {
+            order: limit(1, Side::Bid, "0.1000000", "10.0000000", 1),
+        },
+        Command::Place {
+            order: limit(2, Side::Bid, "0.1010000", "7.0000000", 2),
+        },
+        Command::Place {
+            order: limit(3, Side::Ask, "0.1020000", "9.0000000", 3),
+        },
+        Command::Place {
+            order: limit(4, Side::Bid, "0.1000000", "3.0000000", 4),
+        },
+        Command::Place {
+            order: limit(5, Side::Ask, "0.1010000", "8.0000000", 5),
+        },
+        Command::Place {
+            order: limit(6, Side::Bid, "0.1030000", "15.0000000", 6),
+        },
         Command::Cancel { order_id: 1, ts: 7 },
-        Command::Place { order: limit(7, Side::Ask, "0.1000000", "2.0000000", 8) },
+        Command::Place {
+            order: limit(7, Side::Ask, "0.1000000", "2.0000000", 8),
+        },
     ];
     for c in &cmds {
         match c {
@@ -209,11 +244,21 @@ fn fr_t2_replay_reproduces_identical_fills_and_book() {
     let (bids, asks) = e.depth(5);
 
     let replayed = engine::replay_command_log("BASE/QUOTE", cfg(), &log).unwrap();
-    assert_eq!(replayed.event_log_json(), events, "journal must be byte-identical");
+    assert_eq!(
+        replayed.event_log_json(),
+        events,
+        "journal must be byte-identical"
+    );
     assert_eq!(replayed.state_hash(), hash);
     let (bids2, asks2) = replayed.depth(5);
-    assert_eq!(serde_json::to_string(&bids).unwrap(), serde_json::to_string(&bids2).unwrap());
-    assert_eq!(serde_json::to_string(&asks).unwrap(), serde_json::to_string(&asks2).unwrap());
+    assert_eq!(
+        serde_json::to_string(&bids).unwrap(),
+        serde_json::to_string(&bids2).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_string(&asks).unwrap(),
+        serde_json::to_string(&asks2).unwrap()
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -224,22 +269,34 @@ fn fr_t2_replay_reproduces_identical_fills_and_book() {
 fn fr_t3_parameter_violations_rejected_with_precise_codes() {
     let mut e = new_core();
     // Tick size violation: 0.10005 is half a 1e-4 tick.
-    let err = e.place(limit(1, Side::Bid, "0.1000500", "10.0000000", 1)).unwrap_err();
+    let err = e
+        .place(limit(1, Side::Bid, "0.1000500", "10.0000000", 1))
+        .unwrap_err();
     assert_eq!(err, RejectReason::InvalidTickSize);
     // Quantity below minimum.
-    let err = e.place(limit(1, Side::Bid, "0.0950000", "0.4000000", 2)).unwrap_err();
+    let err = e
+        .place(limit(1, Side::Bid, "0.0950000", "0.4000000", 2))
+        .unwrap_err();
     assert_eq!(err, RejectReason::QtyBelowMin);
     // Notional below minimum: 0.095 * 0.5 = 0.0475 < 0.1.
-    let err = e.place(limit(1, Side::Bid, "0.0950000", "0.5000000", 3)).unwrap_err();
+    let err = e
+        .place(limit(1, Side::Bid, "0.0950000", "0.5000000", 3))
+        .unwrap_err();
     assert_eq!(err, RejectReason::NotionalBelowMin);
     // Excess price precision.
-    let err = e.place(limit(1, Side::Bid, "0.09500001", "10.0000000", 4)).unwrap_err();
+    let err = e
+        .place(limit(1, Side::Bid, "0.09500001", "10.0000000", 4))
+        .unwrap_err();
     assert_eq!(err, RejectReason::InvalidPricePrecision);
     // Excess quantity precision.
-    let err = e.place(limit(1, Side::Bid, "0.0950000", "0.50000001", 5)).unwrap_err();
+    let err = e
+        .place(limit(1, Side::Bid, "0.0950000", "0.50000001", 5))
+        .unwrap_err();
     assert_eq!(err, RejectReason::InvalidQtyPrecision);
     // Zero quantity.
-    let err = e.place(limit(1, Side::Bid, "0.0950000", "0.0000000", 6)).unwrap_err();
+    let err = e
+        .place(limit(1, Side::Bid, "0.0950000", "0.0000000", 6))
+        .unwrap_err();
     assert_eq!(err, RejectReason::QtyNotPositive);
     // Limit without price.
     let mut o = limit(1, Side::Bid, "0.0950000", "5.0000000", 7);
@@ -262,9 +319,12 @@ fn fr_t3_parameter_violations_rejected_with_precise_codes() {
 #[test]
 fn fr_t4_stp_cancel_oldest_default() {
     let mut e = new_core();
-    e.place(limit(7, Side::Ask, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(7, Side::Ask, "0.1000000", "10.0000000", 1))
+        .unwrap();
     // Same account crosses its own resting ask.
-    let out = e.place(limit(7, Side::Bid, "0.1050000", "4.0000000", 2)).unwrap();
+    let out = e
+        .place(limit(7, Side::Bid, "0.1050000", "4.0000000", 2))
+        .unwrap();
     // Taker continues; the old maker is canceled; nothing fills.
     assert!(out.filled.is_zero());
     assert_eq!(out.status, OrderStatus::Open); // taker rests
@@ -276,7 +336,8 @@ fn fr_t4_stp_cancel_oldest_default() {
 #[test]
 fn fr_t4_stp_cancel_newest() {
     let mut e = new_core();
-    e.place(limit(7, Side::Ask, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(7, Side::Ask, "0.1000000", "10.0000000", 1))
+        .unwrap();
     let mut o = limit(7, Side::Bid, "0.1050000", "4.0000000", 2);
     o.stp = StpPolicy::CancelNewest;
     let out = e.place(o).unwrap();
@@ -290,7 +351,8 @@ fn fr_t4_stp_cancel_newest() {
 #[test]
 fn fr_t4_stp_cancel_both() {
     let mut e = new_core();
-    e.place(limit(7, Side::Ask, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(7, Side::Ask, "0.1000000", "10.0000000", 1))
+        .unwrap();
     let mut o = limit(7, Side::Bid, "0.1050000", "4.0000000", 2);
     o.stp = StpPolicy::CancelBoth;
     let out = e.place(o).unwrap();
@@ -303,9 +365,13 @@ fn fr_t4_stp_cancel_both() {
 #[test]
 fn fr_t4_stp_continues_to_next_level_after_cancel_oldest() {
     let mut e = new_core();
-    e.place(limit(7, Side::Ask, "0.1000000", "5.0000000", 1)).unwrap(); // own order
-    e.place(limit(8, Side::Ask, "0.1010000", "5.0000000", 2)).unwrap(); // other account
-    let out = e.place(limit(7, Side::Bid, "0.1020000", "5.0000000", 3)).unwrap();
+    e.place(limit(7, Side::Ask, "0.1000000", "5.0000000", 1))
+        .unwrap(); // own order
+    e.place(limit(8, Side::Ask, "0.1010000", "5.0000000", 2))
+        .unwrap(); // other account
+    let out = e
+        .place(limit(7, Side::Bid, "0.1020000", "5.0000000", 3))
+        .unwrap();
     // Own level canceled by STP; the next level (account 8) fills.
     assert_eq!(out.filled.to_canonical(), "5.0000000");
     assert_eq!(e.get_order(1).unwrap().status, OrderStatus::Canceled);
@@ -321,10 +387,14 @@ fn fr_t5_three_partial_fills_leave_correct_remainder() {
     // The exact RFP acceptance scenario: a scenario with 3 partial fills
     // leaves the correct remainder on the book.
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "100.0000000", 1)).unwrap();
-    e.place(limit(2, Side::Bid, "0.1000000", "30.0000000", 2)).unwrap();
-    e.place(limit(3, Side::Bid, "0.1000000", "30.0000000", 3)).unwrap();
-    e.place(limit(4, Side::Bid, "0.1000000", "20.0000000", 4)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "100.0000000", 1))
+        .unwrap();
+    e.place(limit(2, Side::Bid, "0.1000000", "30.0000000", 2))
+        .unwrap();
+    e.place(limit(3, Side::Bid, "0.1000000", "30.0000000", 3))
+        .unwrap();
+    e.place(limit(4, Side::Bid, "0.1000000", "20.0000000", 4))
+        .unwrap();
     let maker = e.get_order(1).unwrap();
     assert_eq!(maker.filled.to_canonical(), "80.0000000");
     assert_eq!(maker.remaining().to_canonical(), "20.0000000");
@@ -345,16 +415,26 @@ fn fr_t5_three_partial_fills_leave_correct_remainder() {
 #[test]
 fn fr_t6_fee_schedule_change_is_prospective() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "5.0000000", 1)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "5.0000000", 1))
+        .unwrap();
     // Fill under schedule 1 (taker 20 bps): 5 * 0.1 = 0.5 notional, fee 0.001.
-    let out = e.place(limit(2, Side::Bid, "0.1000000", "5.0000000", 2)).unwrap();
+    let out = e
+        .place(limit(2, Side::Bid, "0.1000000", "5.0000000", 2))
+        .unwrap();
     assert_eq!(out.taker_fee.to_canonical(), "0.0010000");
     // New schedule affects only new orders; historical fees are immutable.
     let mut c2 = cfg();
-    c2.fee_schedule = FeeSchedule { schedule_id: 2, maker_bps: 0, taker_bps: 0 };
+    c2.fee_schedule = FeeSchedule {
+        schedule_id: 2,
+        maker_bps: 0,
+        taker_bps: 0,
+    };
     e.set_config(c2, 3).unwrap();
-    e.place(limit(1, Side::Ask, "0.1000000", "5.0000000", 4)).unwrap();
-    let out2 = e.place(limit(3, Side::Bid, "0.1000000", "5.0000000", 5)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "5.0000000", 4))
+        .unwrap();
+    let out2 = e
+        .place(limit(3, Side::Bid, "0.1000000", "5.0000000", 5))
+        .unwrap();
     assert_eq!(out2.taker_fee.to_canonical(), "0.0000000");
     // The first fill's fee is unchanged in the journal.
     let fills: Vec<&engine::Event> = e
@@ -373,10 +453,18 @@ fn fr_t6_fee_schedule_change_is_prospective() {
 #[test]
 fn fr_t6_maker_and_taker_fee_legs_recorded() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "5.0000000", 1)).unwrap();
-    e.place(limit(2, Side::Bid, "0.1000000", "5.0000000", 2)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "5.0000000", 1))
+        .unwrap();
+    e.place(limit(2, Side::Bid, "0.1000000", "5.0000000", 2))
+        .unwrap();
     // Notional 0.5; maker 10 bps = 0.0005; taker 20 bps = 0.001.
-    if let engine::Event::Fill { maker_fee, taker_fee, price, qty, .. } = e
+    if let engine::Event::Fill {
+        maker_fee,
+        taker_fee,
+        price,
+        qty,
+        ..
+    } = e
         .events()
         .iter()
         .find(|ev| matches!(ev, engine::Event::Fill { .. }))
@@ -398,9 +486,12 @@ fn fr_t6_maker_and_taker_fee_legs_recorded() {
 #[test]
 fn fr_t7_halted_market_rejects_and_preserves_book() {
     let mut e = new_core();
-    e.place(limit(1, Side::Bid, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(1, Side::Bid, "0.1000000", "10.0000000", 1))
+        .unwrap();
     e.set_status(MarketStatus::Halted, 2);
-    let err = e.place(limit(2, Side::Ask, "0.1000000", "5.0000000", 3)).unwrap_err();
+    let err = e
+        .place(limit(2, Side::Ask, "0.1000000", "5.0000000", 3))
+        .unwrap_err();
     assert_eq!(err, RejectReason::MarketHalted);
     // Existing book is preserved.
     let (bids, _) = e.depth(10);
@@ -415,12 +506,16 @@ fn fr_t7_halted_market_rejects_and_preserves_book() {
 #[test]
 fn fr_t7_post_only_market_rejects_crossing_orders() {
     let mut e = new_core();
-    e.place(limit(1, Side::Ask, "0.1000000", "10.0000000", 1)).unwrap();
+    e.place(limit(1, Side::Ask, "0.1000000", "10.0000000", 1))
+        .unwrap();
     e.set_status(MarketStatus::PostOnly, 2);
-    let err = e.place(limit(2, Side::Bid, "0.1050000", "5.0000000", 3)).unwrap_err();
+    let err = e
+        .place(limit(2, Side::Bid, "0.1050000", "5.0000000", 3))
+        .unwrap_err();
     assert_eq!(err, RejectReason::MarketPostOnly);
     // Non-crossing order is accepted in post-only mode.
-    e.place(limit(2, Side::Bid, "0.0900000", "5.0000000", 4)).unwrap();
+    e.place(limit(2, Side::Bid, "0.0900000", "5.0000000", 4))
+        .unwrap();
 }
 
 // ---------------------------------------------------------------------
@@ -449,7 +544,9 @@ fn fr_t10_pseudo_random_session_replays_identically() {
     // C++ verifier without shared fixtures.
     let mut seed: u64 = 0x5EED_CAFE_F00D_0001;
     let mut rnd = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         seed >> 33
     };
     let mut e = new_core();
@@ -501,7 +598,10 @@ fn fr_t10_pseudo_random_session_replays_identically() {
     let events = e.event_log_json();
     let hash = e.state_hash();
     let fills = e.fill_count();
-    assert!(fills > 10, "session should have produced fills, got {fills}");
+    assert!(
+        fills > 10,
+        "session should have produced fills, got {fills}"
+    );
 
     let replayed = engine::replay_command_log("BASE/QUOTE", cfg(), &log).unwrap();
     assert_eq!(replayed.event_log_json(), events);
@@ -518,8 +618,10 @@ fn ticks_to_mantissa(ticks: i64) -> i64 {
 #[test]
 fn fr_t10_double_submission_of_command_log_is_stable() {
     let mut e = new_core();
-    e.place(limit(1, Side::Bid, "0.1000000", "5.0000000", 1)).unwrap();
-    e.place(limit(2, Side::Ask, "0.1000000", "2.0000000", 2)).unwrap();
+    e.place(limit(1, Side::Bid, "0.1000000", "5.0000000", 1))
+        .unwrap();
+    e.place(limit(2, Side::Ask, "0.1000000", "2.0000000", 2))
+        .unwrap();
     let log = e.command_log_json();
     let a = engine::replay_command_log("BASE/QUOTE", cfg(), &log).unwrap();
     let b = engine::replay_command_log("BASE/QUOTE", cfg(), &log).unwrap();
@@ -536,7 +638,9 @@ fn book_never_crosses_and_queues_match_orders() {
     let mut e = new_core();
     let mut seed: u64 = 7;
     let mut rnd = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         seed >> 33
     };
     for i in 0..200 {

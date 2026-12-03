@@ -75,11 +75,17 @@ impl Decimal {
     }
 
     pub const fn zero() -> Decimal {
-        Decimal { mantissa: 0, scale: 0 }
+        Decimal {
+            mantissa: 0,
+            scale: 0,
+        }
     }
 
     pub const fn from_i64(v: i64) -> Decimal {
-        Decimal { mantissa: v as i128, scale: 0 }
+        Decimal {
+            mantissa: v as i128,
+            scale: 0,
+        }
     }
 
     pub fn pow10(scale: u8) -> i128 {
@@ -113,7 +119,11 @@ impl Decimal {
         if s.is_empty() {
             return Err(DecimalError::InvalidFormat);
         }
-        let (neg, rest) = if s[0] == b'-' { (true, &s[1..]) } else { (false, s) };
+        let (neg, rest) = if s[0] == b'-' {
+            (true, &s[1..])
+        } else {
+            (false, s)
+        };
         if rest.is_empty() {
             return Err(DecimalError::InvalidFormat);
         }
@@ -144,7 +154,10 @@ impl Decimal {
                 .ok_or(DecimalError::Overflow)?;
         }
         let scale = frac_part.len() as u8;
-        Ok(Decimal { mantissa: if neg { -mantissa } else { mantissa }, scale })
+        Ok(Decimal {
+            mantissa: if neg { -mantissa } else { mantissa },
+            scale,
+        })
     }
 
     /// Rescale to exactly `target` digits. Scaling up is exact; scaling down
@@ -163,7 +176,10 @@ impl Decimal {
                 .mantissa
                 .checked_mul(factor)
                 .ok_or(DecimalError::Overflow)?;
-            Ok(Decimal { mantissa: m, scale: target })
+            Ok(Decimal {
+                mantissa: m,
+                scale: target,
+            })
         } else {
             let drop = (self.scale - target) as usize;
             let factor = POW10[drop];
@@ -172,13 +188,20 @@ impl Decimal {
             let r = self.mantissa % factor;
             // half-up on magnitude
             let mag_adjust = if self.mantissa < 0 {
-                if -r >= half { -1 } else { 0 }
+                if -r >= half {
+                    -1
+                } else {
+                    0
+                }
             } else if r >= half {
                 1
             } else {
                 0
             };
-            Ok(Decimal { mantissa: q + mag_adjust, scale: target })
+            Ok(Decimal {
+                mantissa: q + mag_adjust,
+                scale: target,
+            })
         }
     }
 
@@ -230,7 +253,10 @@ impl Decimal {
         } else {
             q
         };
-        Ok(Decimal { mantissa: half_up, scale: self.scale })
+        Ok(Decimal {
+            mantissa: half_up,
+            scale: self.scale,
+        })
     }
 
     /// Total notional value of `qty` at `self` price, presented at `scale`.
@@ -239,12 +265,18 @@ impl Decimal {
     }
 
     pub fn abs(&self) -> Decimal {
-        Decimal { mantissa: self.mantissa.abs(), scale: self.scale }
+        Decimal {
+            mantissa: self.mantissa.abs(),
+            scale: self.scale,
+        }
     }
 
     pub fn checked_neg(&self) -> DecResult {
         let m = self.mantissa.checked_neg().ok_or(DecimalError::Overflow)?;
-        Ok(Decimal { mantissa: m, scale: self.scale })
+        Ok(Decimal {
+            mantissa: m,
+            scale: self.scale,
+        })
     }
 
     /// Canonical string: sign, integer digits, exactly `scale` fraction digits.
@@ -346,7 +378,9 @@ mod tests {
 
     #[test]
     fn parse_rejects_junk() {
-        for s in ["", "-", ".", "1.", "1e5", "+1", " 1", "1 ", "0x10", "1.2.3", "-.5", "1_000"] {
+        for s in [
+            "", "-", ".", "1.", "1e5", "+1", " 1", "1 ", "0x10", "1.2.3", "-.5", "1_000",
+        ] {
             assert!(Decimal::parse(s).is_err(), "should reject {s:?}");
         }
     }
@@ -354,7 +388,10 @@ mod tests {
     #[test]
     fn scale_bounds() {
         assert!(Decimal::parse("0.123456789012345678").is_ok());
-        assert_eq!(Decimal::parse("0.1234567890123456789").unwrap_err(), DecimalError::ScaleTooLarge);
+        assert_eq!(
+            Decimal::parse("0.1234567890123456789").unwrap_err(),
+            DecimalError::ScaleTooLarge
+        );
     }
 
     #[test]
@@ -419,14 +456,27 @@ mod tests {
         assert_eq!(d2.with_scale(2).unwrap().to_canonical(), "1.00");
         let d3 = Decimal::parse("-1.005").unwrap();
         assert_eq!(d3.with_scale(2).unwrap().to_canonical(), "-1.01");
-        assert_eq!(Decimal::parse("1.5").unwrap().with_scale(7).unwrap().to_canonical(), "1.5000000");
+        assert_eq!(
+            Decimal::parse("1.5")
+                .unwrap()
+                .with_scale(7)
+                .unwrap()
+                .to_canonical(),
+            "1.5000000"
+        );
     }
 
     #[test]
     fn overflow_is_checked() {
-        let big = Decimal { mantissa: i128::MAX / 2, scale: 0 };
+        let big = Decimal {
+            mantissa: i128::MAX / 2,
+            scale: 0,
+        };
         assert!(big.checked_mul(&big).is_err());
-        let max = Decimal { mantissa: i128::MAX, scale: 0 };
+        let max = Decimal {
+            mantissa: i128::MAX,
+            scale: 0,
+        };
         assert!(max.checked_add(&Decimal::from_i64(1)).is_err());
     }
 

@@ -16,7 +16,11 @@ fn cfg() -> MarketConfig {
         base_scale: 7,
         quote_scale: 7,
         status: MarketStatus::Open,
-        fee_schedule: FeeSchedule { schedule_id: 1, maker_bps: 10, taker_bps: 20 },
+        fee_schedule: FeeSchedule {
+            schedule_id: 1,
+            maker_bps: 10,
+            taker_bps: 20,
+        },
     }
 }
 
@@ -44,7 +48,9 @@ fn main() {
     // Deterministic pseudo-random session: fixed LCG, no wall clock.
     let mut seed: u64 = 0x5EED_CAFE_F00D_0001;
     let mut rnd = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         seed >> 33
     };
     let mut ts = 0u64;

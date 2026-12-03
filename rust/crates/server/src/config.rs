@@ -34,12 +34,24 @@ pub struct ServerConfig {
     pub hot_wallet_max_ratio: f64,
 }
 
-fn default_bind() -> String { "0.0.0.0:8080".into() }
-fn default_frontend_dir() -> String { "frontend".into() }
-fn default_config_dir() -> String { "config".into() }
-fn default_horizon() -> String { "https://horizon-testnet.stellar.org".into() }
-fn default_recon_interval_secs() -> u64 { 60 }
-fn default_hot_ratio() -> f64 { 0.15 }
+fn default_bind() -> String {
+    "0.0.0.0:8080".into()
+}
+fn default_frontend_dir() -> String {
+    "frontend".into()
+}
+fn default_config_dir() -> String {
+    "config".into()
+}
+fn default_horizon() -> String {
+    "https://horizon-testnet.stellar.org".into()
+}
+fn default_recon_interval_secs() -> u64 {
+    60
+}
+fn default_hot_ratio() -> f64 {
+    0.15
+}
 
 impl Default for ServerConfig {
     fn default() -> Self {
@@ -143,7 +155,8 @@ pub fn load_server_config(config_dir: &str) -> Result<ServerConfig, String> {
     if !path.exists() {
         return Ok(ServerConfig::default());
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("invalid server.json: {e}"))?;
     // Accept both full JSON and a flat file; flat keys map directly.

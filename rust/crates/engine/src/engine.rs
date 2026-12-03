@@ -15,8 +15,8 @@ use crate::decimal::Decimal;
 use crate::events::{BookSnapshot, DepthLevel, Event};
 use crate::types::{
     AccountId, CancelError, CancelReason, Command, FeeSchedule, MarketConfig, MarketStatus, Order,
-    OrderId, OrderStatus, OrderType, PlaceOrder, RejectReason, Side, SubmitOutcome, TimeInForce,
-    StpPolicy,
+    OrderId, OrderStatus, OrderType, PlaceOrder, RejectReason, Side, StpPolicy, SubmitOutcome,
+    TimeInForce,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -113,7 +113,12 @@ impl MatchingCore {
         let (price, price_mant) = match (p.order_type, p.price) {
             (OrderType::Limit, Some(raw_price)) => {
                 if raw_price.scale > self.config.quote_scale {
-                    return self.reject(ts, p.account, RejectReason::InvalidPricePrecision, &p.idem);
+                    return self.reject(
+                        ts,
+                        p.account,
+                        RejectReason::InvalidPricePrecision,
+                        &p.idem,
+                    );
                 }
                 let price = raw_price
                     .with_scale(self.config.quote_scale)
@@ -159,7 +164,12 @@ impl MatchingCore {
             }
             OrderType::Market => {
                 let Some(best) = self.best_price(p.side.opposite()) else {
-                    return self.reject(ts, p.account, RejectReason::InsufficientLiquidity, &p.idem);
+                    return self.reject(
+                        ts,
+                        p.account,
+                        RejectReason::InsufficientLiquidity,
+                        &p.idem,
+                    );
                 };
                 let est = best
                     .notional(&qty)
@@ -293,10 +303,16 @@ impl MatchingCore {
     pub fn cancel(&mut self, order_id: OrderId, ts: u64) -> Result<(), CancelError> {
         self.commands.push(Command::Cancel { order_id, ts });
         let Some(order) = self.orders.get(&order_id) else {
-            return Err(CancelError { order_id, code: "order_not_found" });
+            return Err(CancelError {
+                order_id,
+                code: "order_not_found",
+            });
         };
         if order.status != OrderStatus::Open {
-            return Err(CancelError { order_id, code: "order_not_open" });
+            return Err(CancelError {
+                order_id,
+                code: "order_not_open",
+            });
         }
         let account = order.account;
         let remaining = order.remaining();
@@ -321,16 +337,28 @@ impl MatchingCore {
         let from = self.config.status;
         if from != status {
             self.config.status = status;
-            self.push_event(Event::StatusChanged { seq: 0, ts, from, to: status });
+            self.push_event(Event::StatusChanged {
+                seq: 0,
+                ts,
+                from,
+                to: status,
+            });
         }
     }
 
     /// Replace market configuration (versioned, prospective; FR-M4/FR-T6).
     pub fn set_config(&mut self, config: MarketConfig, ts: u64) -> Result<(), String> {
         config.validate()?;
-        self.commands.push(Command::SetConfig { config: config.clone(), ts });
+        self.commands.push(Command::SetConfig {
+            config: config.clone(),
+            ts,
+        });
         self.config = config;
-        self.push_event(Event::ConfigChanged { seq: 0, ts, config: self.config.clone() });
+        self.push_event(Event::ConfigChanged {
+            seq: 0,
+            ts,
+            config: self.config.clone(),
+        });
         Ok(())
     }
 
@@ -386,7 +414,16 @@ impl MatchingCore {
         let mut seq = 0u64;
         let mut events = Vec::new();
         let mut fills = 0u64;
-        match_taker_on(&mut sim, &mut t, &fee, quote_scale, false, &mut seq, &mut events, &mut fills);
+        match_taker_on(
+            &mut sim,
+            &mut t,
+            &fee,
+            quote_scale,
+            false,
+            &mut seq,
+            &mut events,
+            &mut fills,
+        );
         t.filled
     }
 
@@ -401,7 +438,16 @@ impl MatchingCore {
         let mut seq = self.seq;
         let mut fills = self.fill_count;
         let mut events = std::mem::take(&mut self.events);
-        match_taker_on(&mut state, taker, &fee, quote_scale, true, &mut seq, &mut events, &mut fills);
+        match_taker_on(
+            &mut state,
+            taker,
+            &fee,
+            quote_scale,
+            true,
+            &mut seq,
+            &mut events,
+            &mut fills,
+        );
         self.bids = state.bids;
         self.asks = state.asks;
         self.orders = state.orders;
@@ -412,7 +458,9 @@ impl MatchingCore {
 
     /// Remove an order from its book queue (it stays in `orders` as terminal).
     fn unrest(&mut self, order_id: OrderId) {
-        let Some(order) = self.orders.get(&order_id) else { return };
+        let Some(order) = self.orders.get(&order_id) else {
+            return;
+        };
         let side = order.side;
         let mant = order.price_mant;
         let book = match side {
@@ -524,16 +572,25 @@ impl MatchingCore {
         feed(format!("next_order_id={}", self.next_order_id));
         feed(format!("event_count={}", self.events.len()));
         feed(format!("fill_count={}", self.fill_count));
-        feed(format!("tick_size={}", self.config.tick_size.to_canonical()));
+        feed(format!(
+            "tick_size={}",
+            self.config.tick_size.to_canonical()
+        ));
         feed(format!("min_qty={}", self.config.min_qty.to_canonical()));
-        feed(format!("min_notional={}", self.config.min_notional.to_canonical()));
+        feed(format!(
+            "min_notional={}",
+            self.config.min_notional.to_canonical()
+        ));
         feed(format!("base_scale={}", self.config.base_scale));
         feed(format!("quote_scale={}", self.config.quote_scale));
         feed(format!(
             "status={}",
             serde_json::to_string(&self.config.status).unwrap_or_default()
         ));
-        feed(format!("fee_schedule_id={}", self.config.fee_schedule.schedule_id));
+        feed(format!(
+            "fee_schedule_id={}",
+            self.config.fee_schedule.schedule_id
+        ));
         feed(format!("maker_bps={}", self.config.fee_schedule.maker_bps));
         feed(format!("taker_bps={}", self.config.fee_schedule.taker_bps));
         for (id, o) in &self.orders {
@@ -621,6 +678,9 @@ fn stp_code(stp: StpPolicy) -> &'static str {
 // journal side effects.
 // ----------------------------------------------------------------------
 
+// The argument list mirrors the matching state exactly; grouping into a
+// struct would obscure the hot-path call sites. Kept explicit by design.
+#[allow(clippy::too_many_arguments)]
 fn match_taker_on(
     state: &mut MatchingState,
     taker: &mut Order,
@@ -635,14 +695,18 @@ fn match_taker_on(
         // 1. Best opposing level and front-of-queue maker (price-time).
         let (level_mant, maker_id) = match taker.side {
             Side::Bid => {
-                let Some((&p, queue)) = state.asks.first_key_value() else { break };
+                let Some((&p, queue)) = state.asks.first_key_value() else {
+                    break;
+                };
                 match queue.front().copied() {
                     Some(id) => (p, id),
                     None => break,
                 }
             }
             Side::Ask => {
-                let Some((&p, queue)) = state.bids.last_key_value() else { break };
+                let Some((&p, queue)) = state.bids.last_key_value() else {
+                    break;
+                };
                 match queue.front().copied() {
                     Some(id) => (p, id),
                     None => break,
@@ -707,7 +771,9 @@ fn match_taker_on(
         }
 
         // 4. Execute against the maker at the maker's price.
-        let Some(maker) = state.orders.get_mut(&maker_id) else { break };
+        let Some(maker) = state.orders.get_mut(&maker_id) else {
+            break;
+        };
         let taker_remaining_mant = taker.remaining().mantissa;
         let maker_remaining_mant = maker.remaining().mantissa;
         let fill_mant = taker_remaining_mant.min(maker_remaining_mant);
@@ -730,8 +796,14 @@ fn match_taker_on(
             .and_then(|f| f.with_scale(quote_scale))
             .unwrap_or(Decimal::zero());
 
-        maker.filled = Decimal { mantissa: maker.filled.mantissa + fill_mant, scale: base_scale };
-        taker.filled = Decimal { mantissa: taker.filled.mantissa + fill_mant, scale: base_scale };
+        maker.filled = Decimal {
+            mantissa: maker.filled.mantissa + fill_mant,
+            scale: base_scale,
+        };
+        taker.filled = Decimal {
+            mantissa: taker.filled.mantissa + fill_mant,
+            scale: base_scale,
+        };
         let maker_remaining = maker.remaining();
         let maker_account_id = maker.account;
         let maker_done = maker_remaining.is_zero();
@@ -774,7 +846,9 @@ fn remove_stp_canceled(
     seq: &mut u64,
     events: &mut Vec<Event>,
 ) {
-    let Some(order) = state.orders.get(&order_id) else { return };
+    let Some(order) = state.orders.get(&order_id) else {
+        return;
+    };
     let side = order.side;
     let mant = order.price_mant;
     let account = order.account;

@@ -69,7 +69,12 @@ impl MarketRecord {
     pub fn new_pilot(id: String, base: String, quote: String, config: MarketConfig) -> Self {
         let mut config = config;
         config.status = MarketStatus::PostOnly;
-        MarketRecord { id, base, quote, config }
+        MarketRecord {
+            id,
+            base,
+            quote,
+            config,
+        }
     }
 
     pub fn lifecycle(&self) -> AssetLifecycle {

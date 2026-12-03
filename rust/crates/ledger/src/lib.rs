@@ -90,7 +90,10 @@ pub struct LedgerError {
 
 impl LedgerError {
     fn new(code: &'static str, detail: impl Into<String>) -> Self {
-        LedgerError { code, detail: detail.into() }
+        LedgerError {
+            code,
+            detail: detail.into(),
+        }
     }
 }
 
@@ -196,9 +199,7 @@ impl Ledger {
         // scale); the zero-sum check must align scales before summing.
         let mut per_asset: BTreeMap<&AssetRef, (i128, u8)> = BTreeMap::new();
         for leg in &event.legs {
-            let entry = per_asset
-                .entry(&leg.asset)
-                .or_insert((0, leg.amount.scale));
+            let entry = per_asset.entry(&leg.asset).or_insert((0, leg.amount.scale));
             // Align the running sum and the leg to the larger scale.
             if entry.1 < leg.amount.scale {
                 let factor = Decimal::pow10(leg.amount.scale - entry.1);
@@ -228,9 +229,10 @@ impl Ledger {
         let mut projected: BTreeMap<(AccountRef, AssetRef), Decimal> = BTreeMap::new();
         for leg in &event.legs {
             let key = (leg.account, leg.asset.clone());
-            let base = projected.get(&key).cloned().unwrap_or_else(|| {
-                self.balances.get(&key).cloned().unwrap_or(Decimal::zero())
-            });
+            let base = projected
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| self.balances.get(&key).cloned().unwrap_or(Decimal::zero()));
             let next = base
                 .checked_add(&leg.amount)
                 .map_err(|_| LedgerError::new("math_overflow", "balance overflow"))?;
@@ -303,7 +305,10 @@ impl Ledger {
     }
 
     pub fn entries_for(&self, account: AccountRef) -> Vec<&LedgerEntry> {
-        self.entries.iter().filter(|e| e.account == account).collect()
+        self.entries
+            .iter()
+            .filter(|e| e.account == account)
+            .collect()
     }
 
     pub fn entries(&self) -> &[LedgerEntry] {
@@ -488,13 +493,15 @@ impl Ledger {
         }
         let mut aggs: BTreeMap<AssetRef, Agg> = BTreeMap::new();
         for e in &self.entries {
-            let a = aggs
-                .entry(e.asset.clone())
-                .or_insert(Agg { gross_in: Decimal::zero(), net: Decimal::zero(), count: 0 });
+            let a = aggs.entry(e.asset.clone()).or_insert(Agg {
+                gross_in: Decimal::zero(),
+                net: Decimal::zero(),
+                count: 0,
+            });
             if e.amount.is_positive() {
-                a.gross_in = a.gross_in.checked_add(&e.amount).unwrap_or(a.gross_in.clone());
+                a.gross_in = a.gross_in.checked_add(&e.amount).unwrap_or(a.gross_in);
             }
-            a.net = a.net.checked_add(&e.amount).unwrap_or(a.net.clone());
+            a.net = a.net.checked_add(&e.amount).unwrap_or(a.net);
             a.count += 1;
         }
         // Platform-wide totals per asset (zero-sum invariant).
@@ -510,7 +517,7 @@ impl Ledger {
             asset_closes.push(AssetClose {
                 asset: asset.clone(),
                 opening,
-                movements: agg.gross_in.clone(),
+                movements: agg.gross_in,
                 closing,
                 entry_count: agg.count,
             });
@@ -573,11 +580,14 @@ impl Ledger {
             *bal = bal
                 .checked_add(&entry.amount)
                 .map_err(|_| LedgerError::new("math_overflow", "recovery overflow"))?;
-            ledger.events.entry(event_id).or_insert_with(|| PostReceipt {
-                event_id: String::new(),
-                entry_ids: vec![entry.entry_id],
-                duplicate: false,
-            });
+            ledger
+                .events
+                .entry(event_id)
+                .or_insert_with(|| PostReceipt {
+                    event_id: String::new(),
+                    entry_ids: vec![entry.entry_id],
+                    duplicate: false,
+                });
             ledger.entries.push(entry);
         }
         ledger.verify()?;
@@ -607,6 +617,8 @@ fn break_severity(delta: &Decimal) -> BreakSeverity {
 /// Post a trade: buyer receives base and pays quote plus taker fee;
 /// seller delivers base and receives quote minus maker fee; fees land in
 /// the fee treasury account. Quote legs sum to zero by construction.
+// Event constructors mirror the ledger event fields one-to-one by design.
+#[allow(clippy::too_many_arguments)]
 pub fn trade_event(
     event_id: String,
     ts: u64,
@@ -675,7 +687,12 @@ pub fn trade_event(
             allow_negative: false,
         });
     }
-    LedgerEvent { id: event_id, kind: EventKind::Trade, ts, legs }
+    LedgerEvent {
+        id: event_id,
+        kind: EventKind::Trade,
+        ts,
+        legs,
+    }
 }
 
 /// Deposit credit: the user is credited, the custody liability account is
@@ -713,6 +730,8 @@ pub fn deposit_event(
 
 /// Withdrawal: user debited (amount + fee), custody liability decreases by
 /// the paid amount, fee lands as an explicit ledger line (FR-W9).
+// Event constructors mirror the ledger event fields one-to-one by design.
+#[allow(clippy::too_many_arguments)]
 pub fn withdrawal_event(
     event_id: String,
     ts: u64,
@@ -755,11 +774,21 @@ pub fn withdrawal_event(
             allow_negative: false,
         });
     }
-    LedgerEvent { id: event_id, kind: EventKind::Withdrawal, ts, legs }
+    LedgerEvent {
+        id: event_id,
+        kind: EventKind::Withdrawal,
+        ts,
+        legs,
+    }
 }
 
 /// Correction (FR-R6): an opposite event that nets a previous one without
 /// touching history.
 pub fn adjustment_event(event_id: String, ts: u64, legs: Vec<Leg>) -> LedgerEvent {
-    LedgerEvent { id: event_id, kind: EventKind::Adjustment, ts, legs }
+    LedgerEvent {
+        id: event_id,
+        kind: EventKind::Adjustment,
+        ts,
+        legs,
+    }
 }

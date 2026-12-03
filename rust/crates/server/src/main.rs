@@ -49,13 +49,12 @@ fn main() {
 
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
 
-    let mut server_config = config::load_server_config(&config_dir)
-        .expect("server configuration is required to start");
+    let mut server_config =
+        config::load_server_config(&config_dir).expect("server configuration is required to start");
     server_config.config_dir = config_dir.clone();
     server_config.frontend_dir = frontend_dir.clone();
     if let Some(bind) = bind_override {
@@ -90,7 +89,11 @@ fn build_state(server_config: config::ServerConfig, seed: config::SeedFile) -> A
     let default_fee = fee_schedules
         .get(&1)
         .cloned()
-        .unwrap_or(engine::FeeSchedule { schedule_id: 1, maker_bps: 10, taker_bps: 20 });
+        .unwrap_or(engine::FeeSchedule {
+            schedule_id: 1,
+            maker_bps: 10,
+            taker_bps: 20,
+        });
 
     // ---- Assets (registry records, FR-L3). ----
     let mut quote_asset = None;
@@ -161,9 +164,8 @@ fn build_state(server_config: config::ServerConfig, seed: config::SeedFile) -> A
                 _ => engine::MarketStatus::Open,
             };
             let config = engine::MarketConfig {
-                tick_size: engine::Decimal::parse(&m.tick_size).unwrap_or(
-                    engine::Decimal::parse("0.0000001").unwrap(),
-                ),
+                tick_size: engine::Decimal::parse(&m.tick_size)
+                    .unwrap_or(engine::Decimal::parse("0.0000001").unwrap()),
                 min_qty: engine::Decimal::parse(&m.min_qty).unwrap_or(engine::Decimal::zero()),
                 min_notional: engine::Decimal::parse(&m.min_notional)
                     .unwrap_or(engine::Decimal::zero()),
@@ -264,8 +266,9 @@ fn build_state(server_config: config::ServerConfig, seed: config::SeedFile) -> A
     }
 
     // ---- Withdrawal policy from seed. ----
-    if let Ok(text) = std::fs::read_to_string(PathBuf::from(&state.config.config_dir).join("withdrawal_policy.json"))
-    {
+    if let Ok(text) = std::fs::read_to_string(
+        PathBuf::from(&state.config.config_dir).join("withdrawal_policy.json"),
+    ) {
         if let Ok(policy) = serde_json::from_str::<crate::policy::WithdrawalPolicy>(&text) {
             *state.withdrawal_policy.write().unwrap() = policy;
         }

@@ -12,8 +12,6 @@ use crate::util::{sha256_hex, strkey_decode_g};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-
-
 /// One CURRENCIES entry from a stellar.toml. SEP-1 anchors frequently
 /// emit extra keys (is_asset_anchored, display_decimals, ...); unknown
 /// keys are ignored by design.
@@ -41,7 +39,9 @@ pub struct StellarToml {
     pub documentation: Option<serde_json::Value>,
 }
 
-fn default_version() -> String { "1".into() }
+fn default_version() -> String {
+    "1".into()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct HorizonAccountFlags {
@@ -116,9 +116,7 @@ impl HorizonClient {
     pub fn new(base_url: &str) -> Self {
         HorizonClient {
             base_url: base_url.trim_end_matches('/').to_string(),
-            http: reqwest::Client::builder()
-                .build()
-                .expect("reqwest client"),
+            http: reqwest::Client::builder().build().expect("reqwest client"),
         }
     }
 
@@ -156,9 +154,7 @@ impl HorizonClient {
             .find(|c| c.code == code && c.issuer == issuer)
             .cloned()
             .ok_or_else(|| {
-                ListingError::AssetMismatch(format!(
-                    "no CURRENCIES entry matches {code}/{issuer}"
-                ))
+                ListingError::AssetMismatch(format!("no CURRENCIES entry matches {code}/{issuer}"))
             })?;
         Ok((toml, entry))
     }
@@ -177,8 +173,7 @@ impl HorizonClient {
             .json()
             .await
             .map_err(|e| ListingError::Network(e.to_string()))?;
-        serde_json::from_value(value)
-            .map_err(|e| ListingError::HorizonMalformed(e.to_string()))
+        serde_json::from_value(value).map_err(|e| ListingError::HorizonMalformed(e.to_string()))
     }
 
     /// Horizon asset facts (supply, holder count) (FR-L3).

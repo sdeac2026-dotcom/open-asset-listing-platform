@@ -45,21 +45,16 @@ pub enum TimeInForce {
     Fok,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StpPolicy {
     /// Cancel the resting (older) order, the incoming order continues (default).
+    #[default]
     CancelOldest,
     /// Cancel the incoming (newer) order.
     CancelNewest,
     /// Cancel both orders.
     CancelBoth,
-}
-
-impl Default for StpPolicy {
-    fn default() -> Self {
-        StpPolicy::CancelOldest
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,18 +128,28 @@ impl RejectReason {
     pub fn detail(&self) -> &'static str {
         match self {
             RejectReason::MarketHalted => "market status is halted; no new orders accepted",
-            RejectReason::MarketPostOnly => "market is in post-only mode; crossing orders are rejected",
-            RejectReason::PostOnlyWouldCross => "post-only flag rejects orders that would immediately match",
+            RejectReason::MarketPostOnly => {
+                "market is in post-only mode; crossing orders are rejected"
+            }
+            RejectReason::PostOnlyWouldCross => {
+                "post-only flag rejects orders that would immediately match"
+            }
             RejectReason::MissingPrice => "limit order requires a price",
             RejectReason::PriceNotPositive => "price must be strictly positive",
-            RejectReason::InvalidPricePrecision => "price has more precision than the quote asset allows",
+            RejectReason::InvalidPricePrecision => {
+                "price has more precision than the quote asset allows"
+            }
             RejectReason::InvalidTickSize => "price is not a multiple of the market tick size",
-            RejectReason::InvalidQtyPrecision => "quantity has more precision than the base asset allows",
+            RejectReason::InvalidQtyPrecision => {
+                "quantity has more precision than the base asset allows"
+            }
             RejectReason::QtyNotPositive => "quantity must be strictly positive",
             RejectReason::QtyBelowMin => "quantity is below the market minimum",
             RejectReason::NotionalBelowMin => "price * quantity is below the minimum notional",
             RejectReason::InsufficientLiquidity => "no resting liquidity available to match",
-            RejectReason::FokWouldNotFill => "fill-or-kill order cannot fill in full at this moment",
+            RejectReason::FokWouldNotFill => {
+                "fill-or-kill order cannot fill in full at this moment"
+            }
             RejectReason::MathOverflow => "arithmetic overflow in decimal computation",
         }
     }
@@ -189,11 +194,15 @@ impl MarketConfig {
     /// Validate the internal consistency of a market configuration.
     /// Returns a human-readable error string on failure.
     pub fn validate(&self) -> Result<(), String> {
-        if self.base_scale > crate::decimal::MAX_SCALE || self.quote_scale > crate::decimal::MAX_SCALE {
+        if self.base_scale > crate::decimal::MAX_SCALE
+            || self.quote_scale > crate::decimal::MAX_SCALE
+        {
             return Err("asset scales exceed 18 digits".into());
         }
         if self.base_scale + self.quote_scale > crate::decimal::MAX_SCALE {
-            return Err("base + quote scales exceed 18; notional arithmetic would lose exactness".into());
+            return Err(
+                "base + quote scales exceed 18; notional arithmetic would lose exactness".into(),
+            );
         }
         // Tick size must be expressible at exactly quote scale.
         if self.tick_size.scale > self.quote_scale {
@@ -272,7 +281,9 @@ pub struct Order {
 impl Order {
     pub fn remaining(&self) -> Decimal {
         // qty and filled are always kept at base scale.
-        self.qty.checked_sub(&self.filled).unwrap_or(crate::decimal::Decimal::zero())
+        self.qty
+            .checked_sub(&self.filled)
+            .unwrap_or(crate::decimal::Decimal::zero())
     }
 
     pub fn is_open(&self) -> bool {
