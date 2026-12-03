@@ -561,14 +561,14 @@ fn fr_t10_pseudo_random_session_replays_identically() {
             let id = live_ids.swap_remove(idx);
             let _ = e.cancel(id, ts);
         } else {
-            let account = 1 + (rnd() as u64) % 8;
+            let account = 1 + (rnd()) % 8;
             let side = if rnd() % 2 == 0 { Side::Bid } else { Side::Ask };
             // Price grid around 0.1000 with 1e-4 ticks, built with integer
             // arithmetic to avoid any float-to-string nondeterminism.
             let ticks: i64 = 900 + ((rnd() % 200) as i64) - 100;
             let mant = ticks * 1000;
             let price = format!("0.{mant:07}");
-            let half_units = 1 + (rnd() as u64) % 9;
+            let half_units = 1 + (rnd()) % 9;
             let qty = format!("{half_units}.5000000");
             let tif = match rnd() % 10 {
                 0..=6 => TimeInForce::Gtc,
@@ -609,12 +609,6 @@ fn fr_t10_pseudo_random_session_replays_identically() {
     assert_eq!(replayed.fill_count(), fills);
 }
 
-/// ticks are in units of 1e-4; mantissa is the integer at 1e-7 scale
-/// for a 7-digit quote asset: mant = ticks * 1000.
-fn ticks_to_mantissa(ticks: i64) -> i64 {
-    ticks * 1000
-}
-
 #[test]
 fn fr_t10_double_submission_of_command_log_is_stable() {
     let mut e = new_core();
@@ -644,12 +638,12 @@ fn book_never_crosses_and_queues_match_orders() {
         seed >> 33
     };
     for i in 0..200 {
-        let account = 1 + (rnd() as u64) % 5;
+        let account = 1 + (rnd()) % 5;
         let side = if rnd() % 2 == 0 { Side::Bid } else { Side::Ask };
         let ticks: i64 = 950 + ((rnd() % 100) as i64) - 50;
         let mant = ticks * 1000;
         let price = format!("0.{mant:07}");
-        let qty = format!("{}.5000000", 1 + (rnd() as u64) % 5);
+        let qty = format!("{}.5000000", 1 + (rnd()) % 5);
         let _ = e.place(limit(account, side, &price, &qty, i as u64));
         // Invariant: best bid < best ask at all times.
         if let (Some(bid), Some(ask)) = (e.best_price(Side::Bid), e.best_price(Side::Ask)) {

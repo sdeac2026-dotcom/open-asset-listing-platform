@@ -165,9 +165,82 @@ pub fn load_server_config(config_dir: &str) -> Result<ServerConfig, String> {
     Ok(config)
 }
 
+/// Twelve-factor environment layer. PaaS platforms (Railway, Coolify,
+/// Fly.io, Cloud Run) inject a generic `PORT`; compose files and bare-metal
+/// units set the app-specific `OALP_*` vars. Precedence, lowest to highest:
+/// server.json file -> environment -> `--bind` and
+/// `--config-dir`/`--frontend-dir` CLI flags (applied in main.rs).
+/// `OALP_BIND` outranks `PORT` so an explicit app setting always wins over
+/// the platform default.
+pub fn apply_env_overrides(config: &mut ServerConfig, getenv: &dyn Fn(&str) -> Option<String>) {
+    if let Some(bind) = getenv("OALP_BIND") {
+        config.bind = bind;
+    } else if let Some(port) = getenv("PORT") {
+        if let Ok(port) = port.trim().parse::<u16>() {
+            config.bind = format!("0.0.0.0:{port}");
+        }
+    }
+    if let Some(v) = getenv("OALP_FRONTEND_DIR") {
+        config.frontend_dir = v;
+    }
+    if let Some(v) = getenv("OALP_CONFIG_DIR") {
+        config.config_dir = v;
+    }
+    if let Some(v) = getenv("OALP_HORIZON_URL") {
+        config.horizon_url = v;
+    }
+    if let Some(v) = getenv("OALP_ONCHAIN_RPC_URL") {
+        config.onchain_rpc_url = Some(v);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_overrides_bind_port_and_dirs() {
+        let env = |k: &str| -> Option<String> {
+            match k {
+                "PORT" => Some("9999".into()),
+                "OALP_FRONTEND_DIR" => Some("/srv/ui".into()),
+                _ => None,
+            }
+        };
+        let mut c = ServerConfig::default();
+        apply_env_overrides(&mut c, &env);
+        assert_eq!(c.bind, "0.0.0.0:9999");
+        assert_eq!(c.frontend_dir, "/srv/ui");
+        assert_eq!(c.config_dir, "config");
+    }
+
+    #[test]
+    fn oalp_bind_outranks_paas_port() {
+        let env = |k: &str| -> Option<String> {
+            match k {
+                "PORT" => Some("9999".into()),
+                "OALP_BIND" => Some("127.0.0.1:7357".into()),
+                _ => None,
+            }
+        };
+        let mut c = ServerConfig::default();
+        apply_env_overrides(&mut c, &env);
+        assert_eq!(c.bind, "127.0.0.1:7357");
+    }
+
+    #[test]
+    fn invalid_paas_port_is_ignored() {
+        let env = |k: &str| -> Option<String> {
+            if k == "PORT" {
+                Some("not-a-port".into())
+            } else {
+                None
+            }
+        };
+        let mut c = ServerConfig::default();
+        apply_env_overrides(&mut c, &env);
+        assert_eq!(c.bind, "0.0.0.0:8080");
+    }
 
     #[test]
     fn defaults_are_sane() {

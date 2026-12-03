@@ -27,7 +27,9 @@ services:
       OALP_BIND: 0.0.0.0:8080
       OALP_CONFIG_DIR: /app/config
       OALP_FRONTEND_DIR: /app/frontend
-      OALP_HORIZON_URL: https://horizon-testnet.stellar.org
+      # Default: testnet (development). Override for mainnet deployments:
+      #   OALP_HORIZON_URL=https://horizon-mainnet.stellar.org docker compose up
+      OALP_HORIZON_URL: ${OALP_HORIZON_URL:-https://horizon-testnet.stellar.org}
     ports:
       - "8080:8080"
     healthcheck:

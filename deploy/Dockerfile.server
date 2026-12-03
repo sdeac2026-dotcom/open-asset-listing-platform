@@ -11,9 +11,11 @@ WORKDIR /app
 COPY --from=builder /build/target/release/oalp-server /usr/local/bin/oalp-server
 COPY config/ /app/config/
 COPY frontend/ /app/frontend/
-ENV OALP_BIND=0.0.0.0:8080
+# Bind address: never hard-coded, so PaaS-injected `PORT` (Railway, Coolify,
+# Cloud Run) is honored; plain `docker run` falls back to 0.0.0.0:8080 and
+# compose sets OALP_BIND explicitly.
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --retries=12 \
     CMD wget -qO- http://127.0.0.1:8080/readyz || exit 1
 ENTRYPOINT ["oalp-server"]
-CMD ["--config-dir", "/app/config", "--frontend-dir", "/app/frontend", "--bind", "0.0.0.0:8080"]
+CMD ["--config-dir", "/app/config", "--frontend-dir", "/app/frontend"]

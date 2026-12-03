@@ -21,21 +21,22 @@ use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 
 fn main() {
-    // CLI: --config-dir, --frontend-dir, --bind.
-    let mut config_dir = "config".to_string();
-    let mut frontend_dir = "frontend".to_string();
+    // CLI: --config-dir, --frontend-dir, --bind. Each is optional; unset
+    // flags fall through to the environment layer, then to file defaults.
+    let mut config_dir: Option<String> = None;
+    let mut frontend_dir: Option<String> = None;
     let mut bind_override: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config-dir" => {
                 if let Some(v) = args.next() {
-                    config_dir = v;
+                    config_dir = Some(v);
                 }
             }
             "--frontend-dir" => {
                 if let Some(v) = args.next() {
-                    frontend_dir = v;
+                    frontend_dir = Some(v);
                 }
             }
             "--bind" => {
@@ -53,15 +54,21 @@ fn main() {
         )
         .init();
 
-    let mut server_config =
-        config::load_server_config(&config_dir).expect("server configuration is required to start");
-    server_config.config_dir = config_dir.clone();
-    server_config.frontend_dir = frontend_dir.clone();
+    let mut server_config = config::load_server_config(config_dir.as_deref().unwrap_or("config"))
+        .expect("server configuration is required to start");
+    config::apply_env_overrides(&mut server_config, &|k| std::env::var(k).ok());
+    if let Some(dir) = config_dir {
+        server_config.config_dir = dir;
+    }
+    if let Some(dir) = frontend_dir {
+        server_config.frontend_dir = dir;
+    }
     if let Some(bind) = bind_override {
         server_config.bind = bind;
     }
 
-    let seed = config::load_seed(&config_dir).expect("seed data is required to start");
+    let seed =
+        config::load_seed(&server_config.config_dir).expect("seed data is required to start");
     let state = build_state(server_config, seed);
 
     let runtime = tokio::runtime::Builder::new_multi_thread()

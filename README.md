@@ -108,6 +108,69 @@ frontend only; point it at a running platform server to trade:
    status message; same-origin self-hosting remains unchanged
    (`cargo run -p server -- --frontend-dir ../frontend`).
 
+## Hosting the backend
+
+The server is a stateful process (matching engines, ledger, WebSocket
+stream), so the UI host (GitHub Pages) cannot serve it — put it on any
+always-on host. The repository ships cloud-neutral deploy configs; the
+server binds `0.0.0.0:$PORT` automatically on every PaaS that injects
+`PORT` (Railway, Coolify, Fly.io, Cloud Run), and explicit `OALP_*`
+environment variables override file config everywhere (precedence:
+server.json file → environment → CLI flags).
+
+### Option A — Railway (managed, ~2 minutes)
+
+`railway.json` at the repo root already tells Railway to build
+`deploy/Dockerfile.server`, health-check `/readyz`, and restart on
+failure:
+
+1. On [railway.com](https://railway.com): **New Project → Deploy from
+   GitHub repo** → select `open-asset-listing-platform`. No extra setup —
+   the builder picks up `railway.json`.
+2. When the deploy is green: **Settings → Networking → Generate Domain**
+   → you get `https://<app>.up.railway.app`.
+3. Set service variables (Railway → Variables):
+   `OALP_HORIZON_URL=https://horizon-mainnet.stellar.org` (the seeded
+   PESA/PUSD issuers live on mainnet), `RUST_LOG=info`.
+4. Point the frontend at it: open the GitHub Pages site once with
+   `?api=https://<app>.up.railway.app` (or use the **Backend** button in
+   the top bar). CORS and WebSocket are already permissive.
+5. Verify: `curl https://<app>.up.railway.app/readyz` → `{"status":"ok"}`.
+
+Pricing note: Railway is not free forever — the trial credit is followed
+by the $5/mo Hobby plan. If that matters, use Option B.
+
+### Option B — Coolify (open source, your own VM, $0 software)
+
+[Coolify](https://coolify.io) (Apache-2.0) is the self-hosted
+Heroku/Render/Railway equivalent: Git-push deploys, automatic TLS,
+health checks, one web UI. It runs on any Linux VM — including the
+**Oracle Cloud Always-Free ARM VM** (4 cores / 24 GB, free forever) or a
+~€5 Hetzner/DigitalOcean box:
+
+```bash
+# on a fresh Ubuntu 22.04+/Debian 12 VM, then open http://<vm-ip>:8000
+curl -fsSL https://cdn.coollabs.io/coolify/install.sh | bash
+```
+
+In Coolify: **New Resource → Docker Compose (build)** → pick this repo
+and `deploy/docker-compose.yml` (server + PostgreSQL), or **Dockerfile**
+→ `deploy/Dockerfile.server` for a single service. Set the domain, map
+port 8080, set the same two variables as above, done.
+
+Same-category open-source alternatives, all deploy this repo unchanged:
+**Dokploy** (MIT), **CapRover** (Apache-2.0), **Dokku** (MIT, classic
+`git push` deploys), **Kamal** (MIT, deploy from your laptop to any VPS).
+
+### Option C — plain Docker Compose on any VM
+
+```bash
+git clone https://github.com/sdeac2026-dotcom/open-asset-listing-platform
+cd open-asset-listing-platform/deploy
+OALP_HORIZON_URL=https://horizon-mainnet.stellar.org docker compose up -d oalp-server postgres
+```
+
+
 ## API
 
 - REST surface and WS protocol: [docs/api/openapi.yaml](docs/api/openapi.yaml)

@@ -63,12 +63,12 @@ fn main() {
             let id = live_ids.swap_remove(idx);
             let _ = e.cancel(id, ts);
         } else {
-            let account = 1 + (rnd() as u64) % 6;
+            let account = 1 + (rnd()) % 6;
             let side = if rnd() % 2 == 0 { Side::Bid } else { Side::Ask };
             let ticks: i64 = 900 + ((rnd() % 200) as i64) - 100;
             let mant = ticks * 1000;
             let price = format!("0.{mant:07}");
-            let qty = format!("{}.5000000", 1 + (rnd() as u64) % 9);
+            let qty = format!("{}.5000000", 1 + (rnd()) % 9);
             let tif = match rnd() % 10 {
                 0..=6 => TimeInForce::Gtc,
                 7 => TimeInForce::Ioc,
