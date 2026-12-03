@@ -15,7 +15,12 @@
     candles: {},
     ws: null,
     chart: null,
-    view: 'terminal'
+    view: 'terminal',
+    wsLive: false,
+    restTimer: null,
+    bookSeq: 0,
+    walletInit: false,
+    walletBalances: []
   };
 
   var T = window.OALPStrings.t;
@@ -25,7 +30,7 @@
   // ------------------------------------------------------------------
   function showView(name) {
     state.view = name;
-    ['terminal', 'transparency', 'admin'].forEach(function (v) {
+    ['terminal', 'wallet', 'transparency', 'admin'].forEach(function (v) {
       var el = $('#view-' + v);
       if (el) el.classList.toggle('hidden', v !== name);
     });
@@ -35,6 +40,7 @@
       else b.removeAttribute('aria-current');
     });
     if (name === 'transparency') loadTransparency();
+    if (name === 'wallet') loadWallet();
     if (name === 'admin') initAdmin();
     if (name === 'terminal' && state.chart) setTimeout(function () { state.chart.resize(); }, 30);
     $('#nav-home').blur();
@@ -61,6 +67,24 @@
     } else if (s === 'live') {
       right.textContent = base ? 'Backend: ' + base : 'Same-origin backend.';
     }
+    // REST fallback: when the stream is down, keep real data on screen by
+    // polling the public REST endpoints (depth / trades) directly.
+    state.wsLive = (s === 'live');
+    if (!state.wsLive) startRestFallback(); else stopRestFallback();
+  }
+
+  function startRestFallback() {
+    if (state.restTimer) return;
+    state.restTimer = setInterval(function () {
+      loadBookRest();
+      loadTrades();
+    }, 2500);
+    loadBookRest();
+    loadTrades();
+  }
+
+  function stopRestFallback() {
+    if (state.restTimer) { clearInterval(state.restTimer); state.restTimer = null; }
   }
 
   function refreshSessionUi() {
@@ -110,6 +134,7 @@
       loadOrders();
       loadBalances();
       if (state.view === 'admin') initAdmin();
+      if (state.view === 'wallet') loadWallet();
       $('#status-left').textContent = 'Signed in as ' + data.username + '.';
       // Private stream for this account.
       state.ws.subscribe('user.' + data.account_id);
@@ -164,6 +189,46 @@
     sel.value = state.market;
     $('#chart-title').textContent = state.market;
     renderTickerStrip(data.markets);
+    renderMarketRules();
+    bootstrapTickers();
+  }
+
+  // Fill ticker cards with a last price immediately from REST (the WS
+  // ticker stream overwrites within a second when connected). Data on
+  // screen without waiting for the stream; markets without history say
+  // so instead of showing a bare dash.
+  function bootstrapTickers() {
+    (state.markets || []).forEach(function (m) {
+      window.OALPApi.trades(m.id).then(function (data) {
+        var list = (data && data.trades) || [];
+        var card = document.querySelector('.ticker[data-market="' + m.id + '"]');
+        if (!card) return;
+        if (!list.length) {
+          var meta = card.querySelector('.t-meta');
+          if (meta && !meta.textContent) meta.textContent = 'no trades yet';
+          return;
+        }
+        var last = list[list.length - 1];
+        updateTickerCard(m.id, { last: last.price, volume_base: null, trades: null });
+      }).catch(function () { /* no trades yet */ });
+    });
+  }
+
+  // Engine-enforced rules for the selected market, shown next to the
+  // order form and used for local pre-flight validation.
+  function marketInfo(id) {
+    return (state.markets || []).find(function (m) { return m.id === (id || state.market); }) || null;
+  }
+
+  function renderMarketRules() {
+    var el = $('#order-rules');
+    if (!el) return;
+    var m = marketInfo();
+    if (!m) { el.textContent = '—'; return; }
+    el.textContent = 'tick ' + trim(m.tick_size) +
+      ' · min qty ' + trim(m.min_qty) +
+      ' · min notional ' + trim(m.min_notional) +
+      ' · fees ' + m.maker_bps + ' / ' + m.taker_bps + ' bps';
   }
 
   function renderTickerStrip(markets) {
@@ -192,8 +257,11 @@
     $('#market-select').value = marketId;
     $('#chart-title').textContent = marketId;
     state.book = { bids: [], asks: [] };
+    state.bookSeq = 0;
     renderBook();
     $('#trades').innerHTML = '';
+    renderMarketRules();
+    loadBookRest(); // data on screen immediately, WS snapshot follows
     subscribeMarket();
     loadTrades();
     loadCandles();
@@ -215,9 +283,11 @@
       if (channel !== 'book.' + state.market) return;
       if (msg.type === 'snapshot') {
         state.book = { bids: msg.bids || [], asks: msg.asks || [] };
+        state.bookSeq = msg.last_seq || 0;
         $('#book-seq').textContent = 'seq ' + (msg.last_seq || 0);
       } else if (msg.type === 'delta') {
         applyDelta(msg.changes || []);
+        state.bookSeq = msg.last_seq || state.bookSeq || 0;
         $('#book-seq').textContent = 'seq ' + (msg.last_seq || 0);
       }
       renderBook();
@@ -240,11 +310,12 @@
       if (state.view === 'transparency') loadTransparency();
     });
     ws.on('user.*', function (channel, msg) {
-      // Private updates: orders, fills, balances.
+      // Private updates: orders, fills, balances, transfers.
       if (msg.type === 'fill' || msg.type === 'order_open' || msg.type === 'order_canceled' ||
           msg.type === 'order_rejected' || msg.type === 'deposit' || msg.type === 'withdrawal_created') {
         loadOrders();
         loadBalances();
+        if (state.view === 'wallet') loadWallet();
         $('#status-left').textContent = 'Update: ' + msg.type.replace('_', ' ');
       }
     });
@@ -290,6 +361,24 @@
   // Order book rendering (click a price to fill the form — working
   // buttons everywhere)
   // ------------------------------------------------------------------
+  async function loadBookRest() {
+    if (!state.market) return;
+    try {
+      var data = await window.OALPApi.depth(state.market);
+      if (!data || data.market !== state.market) return;
+      var seq = data.last_seq || 0;
+      // Adopt the REST snapshot only if it is not older than what is on
+      // screen (REST is the bootstrap / degraded-mode path, never an
+      // overwrite of fresher stream data).
+      if (seq >= (state.bookSeq || 0)) {
+        state.book = { bids: data.bids || [], asks: data.asks || [] };
+        state.bookSeq = seq;
+        $('#book-seq').textContent = 'seq ' + seq + (state.wsLive ? '' : ' (rest)');
+        renderBook();
+      }
+    } catch (e) { /* market may not exist or server offline */ }
+  }
+
   function renderBook() {
     var asksEl = $('#asks');
     var bidsEl = $('#bids');
@@ -457,10 +546,46 @@
     });
   });
 
+  // Local pre-flight check against the market's engine rules (tick size,
+  // min qty, min notional). The server re-validates authoritatively; this
+  // gives instant feedback instead of a round trip for obvious errors.
+  function validateOrderForm() {
+    var m = marketInfo();
+    var problems = [];
+    var price = Number($('#order-price').value);
+    var qty = Number($('#order-qty').value);
+    if (!m) return problems;
+    var tick = Number(m.tick_size);
+    var minQty = Number(m.min_qty);
+    var minNotional = Number(m.min_notional);
+    if (state.type === 'limit' && $('#order-price').value && tick > 0) {
+      var steps = price / tick;
+      if (Math.abs(steps - Math.round(steps)) > 1e-6) {
+        problems.push('price must be a multiple of tick ' + trim(m.tick_size));
+      }
+    }
+    if ($('#order-qty').value && qty < minQty) {
+      problems.push('qty below minimum ' + trim(m.min_qty));
+    }
+    if (state.type === 'limit' && price > 0 && qty > 0 && price * qty < minNotional) {
+      problems.push('notional below minimum ' + trim(m.min_notional));
+    }
+    return problems;
+  }
+
   function updateEstimate() {
     var est = $('#order-est');
     var price = Number($('#order-price').value);
     var qty = Number($('#order-qty').value);
+    var msg = $('#form-msg');
+    var problems = validateOrderForm();
+    if (problems.length && !msg.classList.contains('ok')) {
+      msg.textContent = problems.join(' · ');
+      msg.className = 'form-msg err';
+    } else if (problems.length === 0 && msg.className === 'form-msg err' && !msg.textContent.startsWith(T('order.rejected'))) {
+      msg.textContent = '';
+      msg.className = 'form-msg';
+    }
     if (state.type === 'limit' && price > 0 && qty > 0) {
       est.textContent = 'Est. value: ' + (price * qty).toFixed(7);
     } else if (state.type === 'market' && qty > 0 && state.book.asks.length && state.side === 'buy') {
@@ -486,8 +611,13 @@
       $('#login-modal').showModal();
       return;
     }
+    var problems = validateOrderForm();
+    if (problems.length) {
+      msg.textContent = problems.join(' · ');
+      msg.className = 'form-msg err';
+      return;
+    }
     var market = state.market;
-    var marketInfo = state.markets.find(function (m) { return m.id === market; });
     var submitBtn = $('#order-submit');
     submitBtn.disabled = true;
     try {
@@ -611,6 +741,275 @@
     } catch (e) {
       list.innerHTML = '<p class="empty">' + e.message + '</p>';
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Wallet view: balances, transfer history (deposits + withdrawals),
+  // withdrawal requests and TOTP enrollment — the full user lifecycle
+  // (deposit → trade → hold → withdraw) surfaced in the UI (FR-W).
+  // ------------------------------------------------------------------
+  function initWallet() {
+    if (state.walletInit) return;
+    state.walletInit = true;
+
+    $('#wd-open').addEventListener('click', function () {
+      var s = window.OALPApi.session;
+      if (!s.token) {
+        $('#login-modal').showModal();
+        $('#login-user').focus();
+        return;
+      }
+      openWithdrawDialog();
+    });
+    $('#wd-cancel').addEventListener('click', function () {
+      $('#wd-modal').close();
+    });
+
+    $('#wd-form').addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var msg = $('#wd-msg');
+      msg.textContent = '';
+      msg.className = 'form-msg';
+      var asset = $('#wd-asset').value;
+      var amount = $('#wd-amount').value.trim();
+      var dest = $('#wd-dest').value.trim();
+      var memo = $('#wd-memo').value.trim();
+      var totp = $('#wd-totp').value.trim();
+      if (!/^\d+(\.\d+)?$/.test(amount)) {
+        wdError('amount must be a plain decimal, e.g. 12.5000000');
+        return;
+      }
+      if (!/^G[A-Z2-7]{55}$/.test(dest)) {
+        wdError('destination must be a Stellar public key (starts with G, 56 chars)');
+        return;
+      }
+      if (!/^\d{6,8}$/.test(totp)) {
+        wdError('2FA code must be 6 digits');
+        return;
+      }
+      var submit = $('#wd-submit');
+      submit.disabled = true;
+      try {
+        var res = await window.OALPApi.withdraw({
+          asset: asset, amount: amount, destination: dest,
+          memo: memo, totpCode: totp
+        });
+        var w = res && res.withdrawal ? res.withdrawal : null;
+        msg.textContent = (res && res.duplicate ? 'Existing request returned (idempotent). ' : '') +
+          (w ? ('Withdrawal ' + w.state + (w.approvals && w.approvals.length ?
+            ' — approvals: ' + w.approvals.join(', ') : '') + '.') :
+          'Withdrawal requested.');
+        msg.className = 'form-msg ok';
+        $('#wd-totp').value = '';
+        loadWallet();
+        setTimeout(function () { $('#wd-modal').close(); }, 1600);
+      } catch (e) {
+        wdError((e.code ? e.code + ': ' : '') + e.message);
+      } finally {
+        submit.disabled = false;
+      }
+      function wdError(text) {
+        msg.textContent = text;
+        msg.className = 'form-msg err';
+      }
+    });
+
+    // TOTP enrollment dialog.
+    $('#totp-open').addEventListener('click', function () {
+      var s = window.OALPApi.session;
+      if (!s.token) {
+        $('#login-modal').showModal();
+        $('#login-user').focus();
+        return;
+      }
+      $('#totp-msg').textContent = '';
+      $('#totp-msg').className = 'form-msg';
+      $('#totp-uri').textContent = '';
+      $('#totp-modal').showModal();
+    });
+    $('#totp-cancel').addEventListener('click', function () {
+      $('#totp-modal').close();
+    });
+    $('#totp-form').addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var msg = $('#totp-msg');
+      msg.textContent = '';
+      msg.className = 'form-msg';
+      try {
+        var res = await window.OALPApi.totpEnroll();
+        $('#totp-uri').textContent = res.otpauth_uri || '';
+        window.OALPApi.session.totpEnrolled = true;
+        updateTotpHint();
+        msg.textContent = 'Enrolled. Scan or type the URI into your authenticator now.';
+        msg.className = 'form-msg ok';
+      } catch (e) {
+        msg.textContent = (e.code ? e.code + ': ' : '') + e.message;
+        msg.className = 'form-msg err';
+      }
+    });
+  }
+
+  function openWithdrawDialog() {
+    // Asset options come from live balances (only assets the account holds).
+    var sel = $('#wd-asset');
+    sel.innerHTML = '';
+    var balances = state.walletBalances || [];
+    balances.forEach(function (b) {
+      var opt = document.createElement('option');
+      opt.value = b.asset;
+      opt.textContent = b.asset + ' · avail ' + trim(b.available);
+      sel.appendChild(opt);
+    });
+    if (!sel.options.length) {
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'no balances';
+      sel.appendChild(opt);
+    }
+    $('#wd-amount').value = '';
+    $('#wd-totp').value = '';
+    updateWdEst();
+    $('#wd-msg').textContent = '';
+    $('#wd-msg').className = 'form-msg';
+    $('#wd-modal').showModal();
+    $('#wd-amount').focus();
+  }
+
+  function updateWdEst() {
+    var est = $('#wd-est');
+    var sel = $('#wd-asset');
+    var b = (state.walletBalances || []).find(function (x) {
+      return x.asset === (sel && sel.value);
+    });
+    est.textContent = b ? ('Available: ' + trim(b.available) + ' ' + b.asset) : '';
+  }
+  $('#wd-amount').addEventListener('input', updateWdEst);
+  $('#wd-asset').addEventListener('change', updateWdEst);
+
+  function updateTotpHint() {
+    var hint = $('#totp-hint');
+    if (!hint) return;
+    var s = window.OALPApi.session;
+    hint.textContent = s.token
+      ? (s.totpEnrolled
+        ? '2FA enrolled — TOTP codes unlock withdrawals and API keys.'
+        : '2FA not enrolled — use the 2FA… button to enable it before withdrawing.')
+      : '';
+  }
+
+  async function loadWallet() {
+    initWallet();
+    var s = window.OALPApi.session;
+    var balEl = $('#w-balances');
+    var tbody = document.querySelector('#w-transfers tbody');
+    if (!s.token) {
+      balEl.innerHTML = '<p class="empty">Sign in to view balances.</p>';
+      tbody.innerHTML = '';
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'empty';
+      td.textContent = 'Sign in to view your deposits and withdrawals.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      updateTotpHint();
+      return;
+    }
+    // Balances (same source as the terminal panel, wallet context).
+    try {
+      var data = await window.OALPApi.balances();
+      state.walletBalances = data.balances || [];
+      balEl.innerHTML = '';
+      if (!state.walletBalances.length) {
+        balEl.innerHTML = '<p class="empty">No balances.</p>';
+      }
+      state.walletBalances.forEach(function (b) {
+        var row = document.createElement('div');
+        row.className = 'bal-row';
+        row.innerHTML = '<span class="asset"></span><span class="avail"></span><span class="total"></span>';
+        row.querySelector('.asset').textContent = b.asset;
+        row.querySelector('.avail').textContent = trim(b.available);
+        row.querySelector('.total').textContent = trim(b.balance) + ' · rsv ' + trim(b.reserved);
+        balEl.appendChild(row);
+      });
+    } catch (e) {
+      balEl.innerHTML = '<p class="empty">' + e.message + '</p>';
+    }
+    // Transfer history.
+    try {
+      var tr2 = await window.OALPApi.transfers();
+      renderTransfers(tr2.deposits || [], tr2.withdrawals || []);
+    } catch (e) {
+      tbody.innerHTML = '';
+      var trE = document.createElement('tr');
+      var tdE = document.createElement('td');
+      tdE.colSpan = 7;
+      tdE.className = 'empty';
+      tdE.textContent = 'Transfers unavailable: ' + e.message;
+      trE.appendChild(tdE);
+      tbody.appendChild(trE);
+    }
+    updateTotpHint();
+    $('#w-updated').textContent = 'updated ' + new Date().toISOString().slice(11, 19) + 'Z';
+  }
+
+  function renderTransfers(deposits, withdrawals) {
+    var tbody = document.querySelector('#w-transfers tbody');
+    tbody.innerHTML = '';
+    var rows = [];
+    withdrawals.forEach(function (w) {
+      rows.push({
+        kind: 'withdrawal',
+        asset: w.asset,
+        amount: '-' + trim(w.amount),
+        fee: trim(w.fee),
+        dest: w.destination + (w.memo ? ' · memo ' + w.memo : ''),
+        state: w.state,
+        ts: w.created_at || ''
+      });
+    });
+    deposits.forEach(function (d) {
+      rows.push({
+        kind: 'deposit',
+        asset: d.asset,
+        amount: '+' + trim(d.amount),
+        fee: '—',
+        dest: d.tx_hash ? ('tx ' + String(d.tx_hash).slice(0, 18) + '…') : '—',
+        state: d.duplicate ? 'duplicate (ignored)' : 'credited',
+        ts: d.ts || ''
+      });
+    });
+    if (!rows.length) {
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 7;
+      td.className = 'empty';
+      td.textContent = 'No transfers yet — deposits appear here once the onchain watcher confirms them.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    rows.sort(function (a, b) { return String(b.ts).localeCompare(String(a.ts)); });
+    rows.forEach(function (r) {
+      var tr = document.createElement('tr');
+      var cells = [];
+      var kind = document.createElement('span');
+      kind.className = 'tag ' + (r.kind === 'deposit' ? 'ok' : '');
+      kind.textContent = r.kind;
+      cells.push(kind, r.asset, r.amount, r.fee, r.dest, stateCell(r.state), r.ts);
+      cells.forEach(function (c) {
+        var td = document.createElement('td');
+        if (c instanceof Node) td.appendChild(c);
+        else {
+          td.textContent = c;
+          if (c === r.amount) {
+            td.style.color = r.kind === 'deposit' ? 'var(--buy)' : 'var(--sell)';
+          }
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
   }
 
   // ------------------------------------------------------------------
@@ -921,9 +1320,10 @@
       setConn('offline');
       $('#status-left').textContent = 'API unavailable: ' + e.message;
     }
-    // Periodic refresh of transparency when visible.
+    // Periodic refresh of transparency/wallet when visible.
     setInterval(function () {
       if (state.view === 'transparency') loadTransparency();
+      if (state.view === 'wallet' && window.OALPApi.session.token) loadWallet();
     }, 10000);
   }
 

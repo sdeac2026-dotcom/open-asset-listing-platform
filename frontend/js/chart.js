@@ -1,5 +1,7 @@
 /** Canvas candlestick chart: DPR-aware, layout-change aware, live updates
- * from the trades stream, crosshair readout. Zero dependencies. */
+ * (from the trades stream), crosshair readout, theme-aware palette read
+ * from CSS custom properties at draw time (so light/dark both render
+ * correctly and switching themes repaints instantly). Zero dependencies. */
 (function () {
   'use strict';
 
@@ -36,6 +38,10 @@
         setTimeout(function () { self.resize(); }, 30);
       });
     }
+    // Repaint with the new palette whenever the theme changes.
+    if (window.OALPTheme) {
+      window.OALPTheme.onChange(function () { self.draw(); });
+    }
     window.addEventListener('resize', function () { self.resize(); });
   }
 
@@ -67,9 +73,23 @@
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // Palette mirrors css/app.css semantic colors.
-    var up = '#2ebd85', down = '#f6465d', grid = 'rgba(150,156,171,0.10)';
-    var axis = 'rgba(150,156,171,0.75)';
+    // Palette lives in CSS custom properties (css/app.css) and is read at
+    // draw time so the canvas always matches the active theme.
+    var css = getComputedStyle(document.documentElement);
+    function tok(name, fallback) {
+      var v = css.getPropertyValue(name);
+      return (typeof v === 'string' && v.trim()) ? v.trim() : fallback;
+    }
+    var up = tok('--buy', '#2ebd85');
+    var down = tok('--sell', '#f6465d');
+    var grid = tok('--chart-grid', 'rgba(150,156,171,0.10)');
+    var axis = tok('--chart-axis', 'rgba(150,156,171,0.75)');
+    var lastLine = tok('--chart-last-line', 'rgba(76,141,255,0.55)');
+    var accent = tok('--accent', '#4c8dff');
+    var readoutBg = tok('--chart-readout-bg', '#232834');
+    var readoutText = tok('--chart-readout-text', '#edeef2');
+    var readoutBorder = tok('--chart-readout-border', 'rgba(150,156,171,0.5)');
+    var crosshair = tok('--chart-crosshair', 'rgba(237,238,242,0.30)');
     var priceX = w - this.padRight + 6;
 
     if (!this.candles.length) {
@@ -90,6 +110,13 @@
     });
     if (!isFinite(min) || !isFinite(max)) return;
     if (min === max) { min -= min * 0.001 || 0.001; max += max * 0.001 || 0.001; }
+    // Vertical breathing room: candles never touch the plot edges, even
+    // for a tight range or a single data point.
+    var span = max - min;
+    var padPct = Math.max(0.04, (span / (Math.abs(max) || 1)) * 0.35);
+    var padAmt = span * padPct;
+    min -= padAmt;
+    max += padAmt;
     var range = max - min;
 
     var yFor = function (p) {
@@ -111,13 +138,18 @@
       ctx.fillText(p.toFixed(7), priceX, y + 3);
     }
 
-    // Candles.
+    // Candles. Sparse history (a handful of buckets) must NOT stretch
+    // into giant blocks: slot width is capped so bodies keep a normal,
+    // readable size. The series is anchored to the RIGHT edge — the live
+    // price sits at the right and unfilled history grows to the left,
+    // exactly like production terminals.
     var n = this.candles.length;
-    var slot = plotW / n;
+    var slot = Math.min(plotW / n, 16);
     var bodyW = Math.max(2, Math.floor(slot * 0.62));
     var self = this;
     this.candles.forEach(function (c, idx) {
-      var x = idx * slot + slot / 2;
+      var x = plotW - (n - idx) * slot + slot / 2;
+      if (x < bodyW / 2) x = bodyW / 2;
       var open = c.open, close = c.close;
       if (open === null || close === null) return;
       var color = close >= open ? up : down;
@@ -145,13 +177,13 @@
     if (last !== null) {
       var y = yFor(last);
       ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = 'rgba(76,141,255,0.55)';
+      ctx.strokeStyle = lastLine;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(plotW + 8, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#4c8dff';
+      ctx.fillStyle = accent;
       ctx.fillRect(priceX - 2, y - 8, 58, 16);
       ctx.fillStyle = '#fff';
       ctx.fillText(last.toFixed(7), priceX + 2, y + 3);
@@ -161,7 +193,7 @@
     if (this.crosshair && this.crosshair.x < plotW + 8) {
       var cx = this.crosshair.x, cy = this.crosshair.y;
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = 'rgba(237,238,242,0.30)';
+      ctx.strokeStyle = crosshair;
       ctx.beginPath();
       ctx.moveTo(cx + 0.5, pad.top);
       ctx.lineTo(cx + 0.5, pad.top + plotH);
@@ -170,20 +202,23 @@
       ctx.stroke();
       ctx.setLineDash([]);
       var priceAt = min + range * (1 - (cy - pad.top) / plotH);
-      ctx.fillStyle = '#232834';
+      ctx.fillStyle = readoutBg;
       ctx.fillRect(priceX - 2, cy - 8, 58, 16);
-      ctx.strokeStyle = 'rgba(150,156,171,0.5)';
+      ctx.strokeStyle = readoutBorder;
       ctx.strokeRect(priceX - 2, cy - 8, 58, 16);
-      ctx.fillStyle = '#edeef2';
+      ctx.fillStyle = readoutText;
       ctx.fillText(priceAt.toFixed(7), priceX + 2, cy + 3);
       // Candle readout.
-      var idx = Math.min(n - 1, Math.max(0, Math.floor(cx / slot)));
+      var idx = Math.min(n - 1, Math.max(0,
+        n - 1 - Math.floor((plotW - cx) / slot)));
       var c = this.candles[idx];
       var label = 'O ' + fmt(c.open) + '  H ' + fmt(c.high) + '  L ' + fmt(c.low) + '  C ' + fmt(c.close) + '  V ' + c.volume;
-      ctx.fillStyle = '#232834';
+      ctx.fillStyle = readoutBg;
       var tw = ctx.measureText(label).width + 12;
       ctx.fillRect(8, pad.top, tw, 18);
-      ctx.fillStyle = '#edeef2';
+      ctx.strokeStyle = readoutBorder;
+      ctx.strokeRect(8, pad.top, tw, 18);
+      ctx.fillStyle = readoutText;
       ctx.fillText(label, 14, pad.top + 13);
     }
 

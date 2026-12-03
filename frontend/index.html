@@ -5,6 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="Open Asset Listing Platform — neutral, onchain-anchored listing venue">
   <title>OALP — Open Asset Listing Platform</title>
+  <script>
+    /* Theme bootstrap: resolve the theme before the stylesheet loads so the
+     * page never flashes the wrong colors. Preference comes from
+     * localStorage (oalp_theme: system|light|dark); new visitors follow the
+     * OS, which resolves to the light (white) theme unless dark is asked
+     * for. js/theme.js owns the toggle and the change events. */
+    (function () {
+      try {
+        var m = localStorage.getItem('oalp_theme');
+        if (m !== 'light' && m !== 'dark' && m !== 'system') m = 'system';
+        var dark = m === 'dark' ||
+          (m === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme-mode', m);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+        document.documentElement.setAttribute('data-theme-mode', 'system');
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -14,6 +34,7 @@
       <button id="nav-home" class="brand" aria-label="Terminal home">OALP<span class="brand-dot"></span></button>
       <nav class="topnav" aria-label="Primary">
         <button data-view="terminal" class="nav-btn active" aria-current="page">Terminal</button>
+        <button data-view="wallet" class="nav-btn">Wallet</button>
         <button data-view="transparency" class="nav-btn">Transparency</button>
         <button data-view="admin" class="nav-btn">Admin</button>
       </nav>
@@ -84,6 +105,7 @@
             <label class="flag"><input type="radio" name="tif" value="ioc"><span>IOC</span></label>
             <label class="flag"><input type="radio" name="tif" value="fok"><span>FOK</span></label>
           </div>
+          <div class="rules-line" id="order-rules">—</div>
           <div class="est" id="order-est"></div>
           <button type="submit" id="order-submit" class="btn btn-buy">Place buy order</button>
           <p class="form-msg" id="form-msg" role="status" aria-live="polite"></p>
@@ -122,6 +144,46 @@
       <button data-panel="panel-trades" class="tab">Trades</button>
       <button data-panel="panel-orders" class="tab">Orders</button>
     </nav>
+  </main>
+
+  <!-- ======================= WALLET VIEW ======================= -->
+  <main id="view-wallet" class="view hidden" role="main">
+    <div class="two-col wallet-grid">
+      <section class="panel" aria-label="Wallet balances">
+        <header class="panel-head">
+          <h2>Balances</h2>
+          <div class="panel-tools">
+            <button id="wd-open" class="btn btn-primary btn-sm">Withdraw</button>
+            <button id="totp-open" class="btn btn-ghost btn-sm">2FA…</button>
+          </div>
+        </header>
+        <div class="list-head bal-head"><span>Asset</span><span>Available</span><span>Total · reserved</span></div>
+        <div id="w-balances" class="balances-list"><p class="empty">Sign in to view balances.</p></div>
+        <p class="hint" id="totp-hint"></p>
+      </section>
+
+      <section class="panel" aria-label="Deposit instructions">
+        <header class="panel-head"><h2>Deposits</h2></header>
+        <p class="hint deposit-note">
+          Deposits are credited by the onchain watcher (cpp/ingest): send the
+          asset to the platform deposit address with your account memo so the
+          credit is routed to you — an empty memo is parked by runbook
+          RB-003 and never lost. Credits appear in the transfer history below
+          as soon as the watcher confirms them.
+        </p>
+      </section>
+    </div>
+
+    <section class="panel" aria-label="Transfer history">
+      <header class="panel-head">
+        <h2>Transfers — deposits &amp; withdrawals</h2>
+        <span id="w-updated" class="seq"></span>
+      </header>
+      <div class="table-wrap"><table id="w-transfers" class="data-table">
+        <thead><tr><th>Type</th><th>Asset</th><th>Amount</th><th>Fee</th><th>Destination / memo</th><th>State</th><th>Updated</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
   </main>
 
   <!-- ======================= TRANSPARENCY VIEW ======================= -->
@@ -267,12 +329,62 @@
     </form>
   </dialog>
 
+  <!-- Withdrawal dialog (module FR-W: full lifecycle in the UI) -->
+  <dialog id="wd-modal" class="modal">
+    <form id="wd-form" method="dialog" autocomplete="off">
+      <h2>Withdraw</h2>
+      <label class="field"><span>Asset</span>
+        <select id="wd-asset" class="market-select" required></select>
+      </label>
+      <label class="field"><span>Amount</span>
+        <input id="wd-amount" inputmode="decimal" placeholder="0.0000000" required>
+      </label>
+      <label class="field"><span>Destination (G…)</span>
+        <input id="wd-dest" placeholder="GABCDEFGHIJKLMNOPQRSTUVWXYZ…" required>
+      </label>
+      <label class="field"><span>Memo (optional)</span>
+        <input id="wd-memo" maxlength="64" placeholder="">
+      </label>
+      <label class="field"><span>2FA code (TOTP)</span>
+        <input id="wd-totp" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="8" required>
+      </label>
+      <div class="est" id="wd-est"></div>
+      <div class="modal-actions">
+        <button type="button" id="wd-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" id="wd-submit" class="btn btn-primary">Request withdrawal</button>
+      </div>
+      <p class="form-msg" id="wd-msg" role="status"></p>
+      <p class="hint">Every request is idempotent and policy-checked (limits,
+        dual control above threshold). Withdrawals require an enrolled 2FA
+        (TOTP) code.</p>
+    </form>
+  </dialog>
+
+  <!-- TOTP enrollment dialog (FR-A4) -->
+  <dialog id="totp-modal" class="modal">
+    <form id="totp-form" method="dialog" autocomplete="off">
+      <h2>Two-factor authentication</h2>
+      <p class="hint" id="totp-body">
+        Enroll a TOTP authenticator (any RFC 6238 app). The enrollment
+        returns an otpauth:// URI you scan or type into the app; the current
+        code is then required for withdrawals and API keys.
+      </p>
+      <div class="totp-uri-wrap"><code id="totp-uri" class="totp-uri"></code></div>
+      <div class="modal-actions">
+        <button type="button" id="totp-cancel" class="btn btn-ghost">Close</button>
+        <button type="submit" id="totp-enroll" class="btn btn-primary">(Re-)enroll</button>
+      </div>
+      <p class="form-msg" id="totp-msg" role="status"></p>
+    </form>
+  </dialog>
+
   <footer class="statusbar">
     <span id="status-left">Ready.</span>
     <span id="status-right"></span>
   </footer>
 
   <script src="js/i18n.js"></script>
+  <script src="js/theme.js"></script>
   <script src="js/autofit.js"></script>
   <script src="js/api.js"></script>
   <script src="js/ws.js"></script>

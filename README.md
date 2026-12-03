@@ -81,17 +81,36 @@ CI runs all of the above on every push (`.github/workflows/ci.yml`).
 
 ## The trading terminal
 
+- **Light & dark themes, first-class both**: white institutional surfaces
+  by default (system-following), the dark terminal one click away — a
+  toggle in the top bar cycles system / light / dark, the choice persists
+  per browser, the canvas chart repaints with the active palette, and the
+  theme resolves before the stylesheet loads (no wrong-theme flash).
 - **Fully responsive**: `frontend/js/autofit.js` detects viewport size,
   orientation, DPR, and touch capability, classifies the device
   (mobile / tablet / laptop / desktop / ultrawide), re-flows the grid,
   scales typography, switches to tab navigation on mobile, and enforces
-  44px touch targets. Resize the window — no reloads, no breakage.
+  44px touch targets. Resize the window — no reloads, no breakage. The
+  primary nav stays scrollable on mobile, so every view stays reachable.
 - **Working buttons everywhere**: sign in, place/cancel orders (limit,
   market, post-only, IOC/FOK), click order-book prices to fill the form,
   CSV exports, market selector, interval switching, admin console
   actions — all wired to the live API and WebSocket stream.
-- **Live data**: order book with sequenced deltas, trades tape, 1s
-  tickers, candle chart (canvas, DPR-aware), private account stream.
+- **Live data, even when the stream hiccups**: order book with sequenced
+  deltas, trades tape, 1s tickers, candle chart (canvas, DPR-aware),
+  private account stream. Ticker cards bootstrap from REST immediately,
+  the book loads from REST on every market switch, and if the WebSocket
+  drops the terminal keeps polling public REST endpoints so real data
+  stays on screen until the stream reconnects.
+- **Market rules in the open**: tick size, minimum quantity, minimum
+  notional and maker/taker fees for the selected market are shown next
+  to the order form and pre-validated locally (the engine re-validates
+  authoritatively).
+- **Wallet view — the full user lifecycle**: balances, deposit
+  instructions (memo model), live transfer history (deposits and
+  withdrawals with states, fees, tx references), withdrawal requests
+  (asset, amount, destination, memo, TOTP-gated), and in-app TOTP
+  enrollment — deposit → trade → hold → withdraw without leaving the UI.
 
 ## Frontend on GitHub Pages
 

@@ -8,7 +8,8 @@
     username: null,
     accountId: null,
     tier: null,
-    role: null
+    role: null,
+    totpEnrolled: null
   };
 
   function tryRestore() {
@@ -83,7 +84,7 @@
   }
 
   function clearSession() {
-    session = { token: null, username: null, accountId: null, tier: null, role: null };
+    session = { token: null, username: null, accountId: null, tier: null, role: null, totpEnrolled: null };
     try { sessionStorage.removeItem('oalp_session'); } catch (e) { /* ignore */ }
   }
 
@@ -121,6 +122,7 @@
       session.accountId = data.account_id;
       session.tier = data.tier;
       session.role = data.role || null;
+      session.totpEnrolled = !!data.totp_enrolled;
       persist();
       return data;
     },
@@ -148,6 +150,21 @@
     cancelOrder: function (market, orderId) {
       return request('DELETE', '/v1/orders/' + encodeURIComponent(market + '-' + orderId));
     },
+
+    // ---- wallet: transfers, withdrawals, 2FA (FR-W, FR-A4) ----
+    transfers: function () { return request('GET', '/v1/transfers'); },
+    withdraw: function (payload) {
+      var body = {
+        asset: payload.asset,
+        amount: payload.amount,
+        destination: payload.destination,
+        memo: payload.memo || '',
+        totp_code: payload.totpCode,
+        idem: payload.idem || newIdem('wd')
+      };
+      return request('POST', '/v1/withdrawals', body);
+    },
+    totpEnroll: function () { return request('POST', '/v1/auth/totp/enroll', {}); },
 
     // ---- admin ----
     adminLogin: function (username, password) { return this.login(username, password); },
