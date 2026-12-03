@@ -67,8 +67,9 @@
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    var up = '#16a34a', down = '#e5484d', grid = 'rgba(139,149,168,0.14)';
-    var axis = 'rgba(139,149,168,0.55)';
+    // Palette mirrors css/app.css semantic colors.
+    var up = '#2ebd85', down = '#f6465d', grid = 'rgba(150,156,171,0.10)';
+    var axis = 'rgba(150,156,171,0.75)';
     var priceX = w - this.padRight + 6;
 
     if (!this.candles.length) {
@@ -144,13 +145,13 @@
     if (last !== null) {
       var y = yFor(last);
       ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = 'rgba(79,140,255,0.6)';
+      ctx.strokeStyle = 'rgba(76,141,255,0.55)';
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(plotW + 8, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#4f8cff';
+      ctx.fillStyle = '#4c8dff';
       ctx.fillRect(priceX - 2, y - 8, 58, 16);
       ctx.fillStyle = '#fff';
       ctx.fillText(last.toFixed(7), priceX + 2, y + 3);
@@ -160,7 +161,7 @@
     if (this.crosshair && this.crosshair.x < plotW + 8) {
       var cx = this.crosshair.x, cy = this.crosshair.y;
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = 'rgba(230,234,242,0.35)';
+      ctx.strokeStyle = 'rgba(237,238,242,0.30)';
       ctx.beginPath();
       ctx.moveTo(cx + 0.5, pad.top);
       ctx.lineTo(cx + 0.5, pad.top + plotH);
@@ -169,20 +170,20 @@
       ctx.stroke();
       ctx.setLineDash([]);
       var priceAt = min + range * (1 - (cy - pad.top) / plotH);
-      ctx.fillStyle = 'rgba(23,28,40,0.95)';
+      ctx.fillStyle = '#232834';
       ctx.fillRect(priceX - 2, cy - 8, 58, 16);
-      ctx.strokeStyle = 'rgba(139,149,168,0.5)';
+      ctx.strokeStyle = 'rgba(150,156,171,0.5)';
       ctx.strokeRect(priceX - 2, cy - 8, 58, 16);
-      ctx.fillStyle = '#e6eaf2';
+      ctx.fillStyle = '#edeef2';
       ctx.fillText(priceAt.toFixed(7), priceX + 2, cy + 3);
       // Candle readout.
       var idx = Math.min(n - 1, Math.max(0, Math.floor(cx / slot)));
       var c = this.candles[idx];
       var label = 'O ' + fmt(c.open) + '  H ' + fmt(c.high) + '  L ' + fmt(c.low) + '  C ' + fmt(c.close) + '  V ' + c.volume;
-      ctx.fillStyle = 'rgba(23,28,40,0.95)';
+      ctx.fillStyle = '#232834';
       var tw = ctx.measureText(label).width + 12;
       ctx.fillRect(8, pad.top, tw, 18);
-      ctx.fillStyle = '#e6eaf2';
+      ctx.fillStyle = '#edeef2';
       ctx.fillText(label, 14, pad.top + 13);
     }
 
