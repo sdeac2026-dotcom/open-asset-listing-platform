@@ -1,0 +1,574 @@
+openapi: 3.1.0
+info:
+  title: Open Asset Listing Platform API
+  version: 1.0.0
+  description: |
+    Public and authenticated surface of the Open Asset Listing Platform.
+    Conventions (RFP §10): JSON bodies, ISO-8601 UTC timestamps, exact
+    decimal amounts as strings, cursor-based pagination, idempotency keys
+    on mutating trading and withdrawal calls, semantic error codes with
+    field-level detail.
+
+    Authentication: short-lived Bearer sessions for the web portal;
+    HMAC-signed API keys for programmatic clients. API key signature:
+    HMAC-SHA256 over `"{timestamp}\n{method}\n{path}\n{sha256(body)}"`,
+    sent as `Authorization: HMAC {key_id}:{hex}` with
+    `X-OALP-Timestamp`, `X-OALP-Method`, `X-OALP-Path`,
+    `X-OALP-Body-Hash` headers (30s freshness window).
+  license:
+    name: Apache-2.0
+
+servers:
+  - url: /
+    description: Same-origin (trading terminal)
+  - url: https://staging.example.com
+    description: Staging sandbox
+  - url: https://api.example.com
+    description: Production
+
+tags:
+  - {name: public, description: Public market data (no authentication, FR-D3)}
+  - {name: trading, description: Orders and balances}
+  - {name: transfers, description: Deposits and withdrawals}
+  - {name: auth, description: Sessions and API keys}
+  - {name: admin, description: Administrative console (RBAC)}
+  - {name: ops, description: Health and observability}
+
+paths:
+  /healthz:
+    get:
+      tags: [ops]
+      summary: Liveness probe
+      responses:
+        "200":
+          $ref: "#/components/responses/Ok"
+  /readyz:
+    get:
+      tags: [ops]
+      summary: Readiness (engines and ledger verified)
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "503":
+          description: Not ready
+  /metrics:
+    get:
+      tags: [ops]
+      summary: Prometheus metrics
+      responses:
+        "200":
+          description: Text exposition format
+          content:
+            text/plain: {}
+
+  /v1/assets:
+    get:
+      tags: [public]
+      summary: List registry assets with metadata and tier (FR-L10)
+      responses:
+        "200":
+          description: Asset registry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  assets:
+                    type: array
+                    items: { $ref: "#/components/schemas/Asset" }
+  /v1/assets/{symbol}:
+    get:
+      tags: [public]
+      summary: Asset detail with lifecycle status and markets (FR-L9)
+      parameters:
+        - {name: symbol, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Asset detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/markets:
+    get:
+      tags: [public]
+      summary: Markets with status and fee schedule
+      responses:
+        "200":
+          description: Market list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  markets:
+                    type: array
+                    items: { $ref: "#/components/schemas/Market" }
+
+  /v1/markets/{id}/depth:
+    get:
+      tags: [public]
+      summary: Aggregated order book depth (FR-D1)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, example: PESA/XLM}
+        - {name: level, in: query, schema: {type: integer, default: 25, maximum: 100}}
+      responses:
+        "200":
+          description: Depth snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Depth" }
+  /v1/markets/{id}/trades:
+    get:
+      tags: [public]
+      summary: Recent trades with cursor pagination
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: cursor, in: query, schema: {type: integer, format: int64}}
+        - {name: limit, in: query, schema: {type: integer, default: 100, maximum: 500}}
+      responses:
+        "200":
+          description: Trade tape
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  trades:
+                    type: array
+                    items: { $ref: "#/components/schemas/Trade" }
+                  next_cursor: {type: integer, format: int64}
+  /v1/markets/{id}/trades/export:
+    get:
+      tags: [public]
+      summary: CSV trade export (FR-D6)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: CSV file
+          content:
+            text/csv: {}
+  /v1/markets/{id}/candles:
+    get:
+      tags: [public]
+      summary: OHLCV candles, 1m to 1d (FR-D1)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: interval, in: query, schema: {type: string, enum: [1m, 5m, 15m, 1h, 1d], default: 1m}}
+        - {name: limit, in: query, schema: {type: integer, default: 200}}
+        - {name: start, in: query, schema: {type: integer, format: int64}}
+        - {name: end, in: query, schema: {type: integer, format: int64}}
+      responses:
+        "200":
+          description: Candles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candles:
+                    type: array
+                    items: { $ref: "#/components/schemas/Candle" }
+
+  /v1/transparency:
+    get:
+      tags: [public]
+      summary: Transparency page data (FR-D5)
+      responses:
+        "200":
+          description: Listings, volumes, fees, custody
+          content:
+            application/json: { schema: { type: object } }
+  /v1/transparency/reconciliation:
+    get:
+      tags: [public]
+      summary: Latest reconciliation summary
+      responses:
+        "200":
+          description: Reconciliation status
+          content:
+            application/json: { schema: { type: object } }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Session login
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        "200":
+          description: Session created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_token: {type: string}
+                  account_id: {type: integer}
+                  tier: {type: string}
+                  role: {type: [string, "null"]}
+                  totp_enrolled: {type: boolean}
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/auth/sessions:
+    get:
+      tags: [auth]
+      summary: Active sessions (FR-A6)
+      security: [{bearer: []}]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+  /v1/auth/sessions/{id}:
+    delete:
+      tags: [auth]
+      summary: Revoke a session (immediate effect)
+      security: [{bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+  /v1/auth/totp/enroll:
+    post:
+      tags: [auth]
+      summary: Enroll TOTP 2FA (FR-A4)
+      security: [{bearer: []}]
+      responses:
+        "200":
+          description: Enrollment with otpauth URI
+          content:
+            application/json: { schema: { type: object } }
+  /v1/auth/api-keys:
+    post:
+      tags: [auth]
+      summary: Create a scoped API key (TOTP required, institutional tier, FR-A5)
+      security: [{bearer: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scopes, totp_code]
+              properties:
+                scopes:
+                  type: array
+                  items: {type: string, enum: [read, trade, withdraw]}
+                totp_code: {type: string}
+      responses:
+        "200":
+          description: Key created (secret shown once)
+          content:
+            application/json: { schema: { type: object } }
+
+  /v1/orders:
+    post:
+      tags: [trading]
+      summary: Place an order (idempotent, FR-T8)
+      description: |
+        Order types: limit (GTC/IOC/FOK, post-only) and market. All
+        amounts are exact decimal strings. The idempotency key returns
+        the original response on replay.
+      security: [{hmac: []}, {bearer: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [market, side, type, qty]
+              properties:
+                market: {type: string, example: PESA/XLM}
+                side: {type: string, enum: [buy, sell]}
+                type: {type: string, enum: [limit, market]}
+                tif: {type: string, enum: [gtc, ioc, fok], default: gtc}
+                post_only: {type: boolean, default: false}
+                price: {type: string, description: Exact decimal; required for limit}
+                qty: {type: string, example: "10.0000000"}
+                stp:
+                  type: string
+                  enum: [cancel_oldest, cancel_newest, cancel_both]
+                  default: cancel_oldest
+                idem: {type: string}
+      responses:
+        "200":
+          description: Order outcome
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderOutcome" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [trading]
+      summary: Own orders (FR-T9)
+      security: [{hmac: []}, {bearer: []}]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+  /v1/orders/{id}:
+    delete:
+      tags: [trading]
+      summary: Cancel an order
+      security: [{hmac: []}, {bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, example: PESA/XLM-17}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/orders/export:
+    get:
+      tags: [trading]
+      summary: Own order history as CSV (FR-T9)
+      security: [{hmac: []}, {bearer: []}]
+      responses:
+        "200":
+          description: CSV file
+          content:
+            text/csv: {}
+
+  /v1/balances:
+    get:
+      tags: [trading]
+      summary: Own balances by asset (balance, reserved, available)
+      security: [{hmac: []}, {bearer: []}]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+
+  /v1/withdrawals:
+    post:
+      tags: [transfers]
+      summary: Create a withdrawal (idempotent, TOTP required, FR-W8)
+      security: [{hmac: []}, {bearer: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [asset, amount, destination, totp_code]
+              properties:
+                asset: {type: string}
+                amount: {type: string}
+                destination: {type: string}
+                memo: {type: string}
+                totp_code: {type: string}
+                idem: {type: string}
+      responses:
+        "200":
+          description: Withdrawal state (awaiting approval or broadcast)
+          content:
+            application/json: { schema: { type: object } }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/transfers:
+    get:
+      tags: [transfers]
+      summary: Deposit and withdrawal history
+      security: [{hmac: []}, {bearer: []}]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+
+  /v1/stream:
+    get:
+      tags: [public]
+      summary: WebSocket market data stream (FR-D2)
+      description: |
+        Channels: `book.{market}` (snapshot on subscribe, sequenced deltas),
+        `trades.{market}`, `ticker.{market}` (1s), `platform` (operational
+        transparency), `user.{account}` (authenticated private stream).
+        Heartbeat every 15s; clients treat >45s silence as stale and
+        resubscribe. Book sequence gaps trigger client resubscription.
+      responses:
+        "101":
+          description: Protocol upgrade to WebSocket
+
+  /admin/listings/apply:
+    post:
+      tags: [admin]
+      summary: Submit a listing application with issuer challenge (FR-L2, FR-L8)
+      security: [{bearer: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, issuer, home_domain, nonce, signature]
+              properties:
+                code: {type: string}
+                issuer: {type: string, description: "G... strkey"}
+                home_domain: {type: string}
+                nonce: {type: string}
+                signature: {type: string, description: Hex ed25519 signature over the nonce}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "400": { $ref: "#/components/responses/Error" }
+  /admin/listings/{id}/verify:
+    post:
+      tags: [admin]
+      summary: Record verification (SEP-1 + Horizon facts, FR-L1/L3)
+      security: [{bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+  /admin/listings/{id}/approve:
+    post:
+      tags: [admin]
+      summary: Dual-control approval (FR-L5)
+      security: [{bearer: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/kill-switch:
+    post:
+      tags: [admin]
+      summary: Engage or release a kill switch (FR-M2)
+      security: [{bearer: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [switch, engaged]
+              properties:
+                switch: {type: string, enum: [trade_global, withdrawals, onboarding]}
+                engaged: {type: boolean}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+  /internal/deposits:
+    post:
+      tags: [admin]
+      summary: Settlement adapter deposit callback (idempotent on tx hash, FR-W2)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id, asset, amount, tx_hash]
+              properties:
+                account_id: {type: integer}
+                asset: {type: string}
+                amount: {type: string}
+                tx_hash: {type: string}
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    hmac:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "HMAC {key_id}:{signature} + X-OALP-* headers"
+
+  responses:
+    Ok:
+      description: Success
+      content:
+        application/json: { schema: { type: object } }
+    NotFound:
+      description: Not found
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/Error" } }
+    Error:
+      description: Error with semantic code and detail
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/Error" } }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: {type: string, example: invalid_tick_size}
+            detail: {type: string}
+    Asset:
+      type: object
+      properties:
+        symbol: {type: string}
+        code: {type: string}
+        issuer: {type: string}
+        chain: {type: string}
+        precision: {type: integer}
+        lifecycle:
+          type: string
+          enum: [applied, verified, pilot, public, suspended, delisted]
+        supply: {type: string, description: Exact decimal}
+        holder_count: {type: integer}
+        home_domain: {type: string}
+        toml_verified: {type: boolean}
+        last_refresh_at: {type: string, format: date-time}
+        evidence_hash: {type: string}
+    Market:
+      type: object
+      properties:
+        id: {type: string, example: PESA/XLM}
+        base: {type: string}
+        quote: {type: string}
+        status: {type: string, enum: [open, post_only, halted]}
+        tick_size: {type: string}
+        min_qty: {type: string}
+        min_notional: {type: string}
+        fee_schedule_id: {type: integer}
+        maker_bps: {type: integer}
+        taker_bps: {type: integer}
+    Depth:
+      type: object
+      properties:
+        market: {type: string}
+        last_seq: {type: integer}
+        bids:
+          type: array
+          items: { $ref: "#/components/schemas/Level" }
+        asks:
+          type: array
+          items: { $ref: "#/components/schemas/Level" }
+    Level:
+      type: object
+      properties:
+        price: {type: string}
+        qty: {type: string}
+        order_count: {type: integer}
+    Trade:
+      type: object
+      properties:
+        trade_id: {type: integer}
+        market: {type: string}
+        price: {type: string}
+        qty: {type: string}
+        maker_fee: {type: string}
+        taker_fee: {type: string}
+        ts: {type: integer, format: int64}
+    Candle:
+      type: object
+      properties:
+        bucket_start: {type: string, format: date-time}
+        interval: {type: string}
+        open: {type: [string, "null"]}
+        high: {type: [string, "null"]}
+        low: {type: [string, "null"]}
+        close: {type: [string, "null"]}
+        volume: {type: string}
+        quote_volume: {type: string}
+        trades: {type: integer}
+    OrderOutcome:
+      type: object
+      properties:
+        order_id: {type: integer}
+        market: {type: string}
+        status:
+          type: string
+          enum: [open, partially_filled, filled, canceled, rejected]
+        filled: {type: string}
+        remaining: {type: string}
+        taker_fee: {type: string}
+        fills: {type: integer}
+        idem: {type: string}
+        duplicate: {type: boolean}

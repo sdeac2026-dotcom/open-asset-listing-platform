@@ -1,0 +1,68 @@
+# Open Asset Listing Platform — full stack (server + postgres + observability).
+# Cloud-neutral: every component runs from this compose file or plain IaC.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: oalp
+      POSTGRES_PASSWORD: oalp-dev-password   # rotate in staging/production
+      POSTGRES_DB: oalp
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oalp"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  oalp-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.server
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OALP_BIND: 0.0.0.0:8080
+      OALP_CONFIG_DIR: /app/config
+      OALP_FRONTEND_DIR: /app/frontend
+      OALP_HORIZON_URL: https://horizon-testnet.stellar.org
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Dev liquidity through the PUBLIC API only (RFP §3.2): the bot is a
+  # third-party client, not a platform component. Disable in production.
+  market-maker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.tools
+    depends_on:
+      oalp-server:
+        condition: service_healthy
+    command: node tools/mm_bot.mjs --url http://oalp-server:8080
+    profiles: ["dev"]
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    profiles: ["observability"]
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: oalp-dev-password
+    ports:
+      - "3001:3000"
+    profiles: ["observability"]
+
+volumes:
+  pgdata:

@@ -1,0 +1,13 @@
+[package]
+name = "ledger"
+description = "Append-only double-entry ledger with hash-chained entries, idempotent events, reconciliation breaks, and day-end closes (FR-R)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+engine = { path = "../engine" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }

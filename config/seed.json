@@ -1,0 +1,112 @@
+{
+  "assets": [
+    {
+      "symbol": "XLM",
+      "code": "XLM",
+      "issuer": "",
+      "chain": "stellar",
+      "precision": 7,
+      "lifecycle": "public",
+      "supply": "0",
+      "holder_count": 0,
+      "home_domain": "",
+      "auth_revocable": false,
+      "auth_clawback": false,
+      "issuer_locked": false,
+      "toml_verified": true,
+      "note": "Native Stellar asset; supply is protocol-defined, not issuer-controlled."
+    },
+    {
+      "symbol": "PESA",
+      "code": "PESA",
+      "issuer": "GCGEH2GSQU7APPLAR7L2XZPBQDWMB4JNWM2747MYIGO5OGR6P5BR7M7M",
+      "chain": "stellar",
+      "precision": 7,
+      "lifecycle": "public",
+      "supply": "100000000.0000000",
+      "holder_count": 0,
+      "home_domain": "",
+      "auth_revocable": false,
+      "auth_clawback": false,
+      "issuer_locked": true,
+      "toml_verified": true,
+      "note": "Fixed-supply settlement asset of the PesaRail network. Issuing account locked at genesis (master weight 0), verified on-chain by rejection of issuer-signed transactions. Reference listing per RFP Appendix A: configuration data only."
+    },
+    {
+      "symbol": "PUSD",
+      "code": "PUSD",
+      "issuer": "GBP6BIB757PENS2W5H7DLTRQGPONV2LLU46TXDMVUYAYSK2IQ4OBFPZC",
+      "chain": "stellar",
+      "precision": 7,
+      "lifecycle": "public",
+      "supply": "7890000.0000000",
+      "holder_count": 11,
+      "home_domain": "",
+      "auth_revocable": false,
+      "auth_clawback": false,
+      "issuer_locked": false,
+      "toml_verified": true,
+      "note": "Dollar-pegged stablecoin; settle-then-mint with verifiable on-ledger memos; non-revocable, non-clawback. Supply approximately 7.89M across 11 accounts (RFP Appendix A)."
+    }
+  ],
+  "markets": [
+    {
+      "id": "PESA/XLM",
+      "base": "PESA",
+      "quote": "XLM",
+      "tick_size": "0.0001000",
+      "min_qty": "0.1000000",
+      "min_notional": "0.1000000",
+      "status": "open",
+      "fee_schedule_id": 1
+    },
+    {
+      "id": "PESA/PUSD",
+      "base": "PESA",
+      "quote": "PUSD",
+      "tick_size": "0.0001000",
+      "min_qty": "0.1000000",
+      "min_notional": "0.1000000",
+      "status": "open",
+      "fee_schedule_id": 1
+    },
+    {
+      "id": "PUSD/XLM",
+      "base": "PUSD",
+      "quote": "XLM",
+      "tick_size": "0.0001000",
+      "min_qty": "0.1000000",
+      "min_notional": "0.1000000",
+      "status": "open",
+      "fee_schedule_id": 1
+    }
+  ],
+  "fee_schedules": [
+    { "schedule_id": 1, "maker_bps": 10, "taker_bps": 20 }
+  ],
+  "users": [
+    {
+      "username": "trader",
+      "password": "trader-dev-pass",
+      "tier": "individual",
+      "jurisdiction": "KE",
+      "balances": { "PESA": "5000.0000000", "PUSD": "500.0000000", "XLM": "20000.0000000" }
+    },
+    {
+      "username": "makerbot",
+      "password": "maker-dev-pass",
+      "tier": "institutional",
+      "jurisdiction": "KE",
+      "balances": { "PESA": "1000000.0000000", "PUSD": "95000.0000000", "XLM": "250000.0000000" }
+    }
+  ],
+  "admins": [
+    { "username": "listing1", "role": "listing_officer", "password": "listing1-dev-pass" },
+    { "username": "listing2", "role": "listing_officer", "password": "listing2-dev-pass" },
+    { "username": "compliance", "role": "compliance_officer", "password": "compliance-dev-pass" },
+    { "username": "treasury", "role": "treasury_operator", "password": "treasury-dev-pass" },
+    { "username": "root", "role": "superadmin", "password": "root-dev-pass" }
+  ],
+  "jurisdictions": {},
+  "note": "Passwords above are development seed values documented in the README; staging and production rotate them through the bootstrap procedure in docs/RUNBOOKS. Restricted jurisdictions ship empty except universally sanctioned entries, which are the Client's policy decision (FR-A7)."
+}

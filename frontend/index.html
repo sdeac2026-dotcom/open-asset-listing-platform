@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en" data-layout="desktop">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Open Asset Listing Platform — neutral, onchain-anchored listing venue">
+  <title>OALP — Open Asset Listing Platform</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- Top navigation: always visible, adapts per layout mode -->
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <button id="nav-home" class="brand" aria-label="Terminal home">OALP<span class="brand-dot"></span></button>
+      <nav class="topnav" aria-label="Primary">
+        <button data-view="terminal" class="nav-btn active" aria-current="page">Terminal</button>
+        <button data-view="transparency" class="nav-btn">Transparency</button>
+        <button data-view="admin" class="nav-btn">Admin</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <select id="market-select" class="market-select" aria-label="Market"></select>
+      <span id="conn-status" class="conn-status offline" role="status" aria-live="polite">offline</span>
+      <button id="api-btn" class="btn btn-ghost btn-sm" title="Set the backend server URL">Backend</button>
+      <button id="login-btn" class="btn btn-ghost">Sign in</button>
+      <div id="user-chip" class="user-chip hidden"></div>
+    </div>
+  </header>
+
+  <!-- ======================= TERMINAL VIEW ======================= -->
+  <main id="view-terminal" class="view" role="main">
+    <section class="ticker-strip" id="ticker-strip" aria-label="Market tickers"></section>
+
+    <div class="terminal-grid">
+      <!-- Chart -->
+      <section class="panel panel-chart" aria-label="Price chart">
+        <header class="panel-head">
+          <h2 id="chart-title">—</h2>
+          <div class="chart-controls">
+            <button data-interval="1m" class="iv-btn active">1m</button>
+            <button data-interval="5m" class="iv-btn">5m</button>
+            <button data-interval="15m" class="iv-btn">15m</button>
+            <button data-interval="1h" class="iv-btn">1h</button>
+            <button data-interval="1d" class="iv-btn">1d</button>
+          </div>
+        </header>
+        <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Candlestick chart"></canvas></div>
+      </section>
+
+      <!-- Order book -->
+      <section class="panel panel-book" aria-label="Order book">
+        <header class="panel-head"><h2>Order book</h2><span id="book-seq" class="seq"></span></header>
+        <div class="book-head">
+          <span>Price</span><span>Size</span><span>Orders</span>
+        </div>
+        <div id="asks" class="book-side asks" aria-label="Asks"></div>
+        <div class="book-spread" id="book-spread">—</div>
+        <div id="bids" class="book-side bids" aria-label="Bids"></div>
+      </section>
+
+      <!-- Order form -->
+      <section class="panel panel-form" aria-label="Place order">
+        <header class="panel-head"><h2>Place order</h2></header>
+        <div class="side-tabs" role="tablist">
+          <button id="side-buy" class="side-btn buy active" role="tab" aria-selected="true">Buy</button>
+          <button id="side-sell" class="side-btn sell" role="tab" aria-selected="false">Sell</button>
+        </div>
+        <div class="type-tabs" role="tablist">
+          <button data-type="limit" class="type-btn active" role="tab">Limit</button>
+          <button data-type="market" class="type-btn" role="tab">Market</button>
+        </div>
+        <form id="order-form" autocomplete="off">
+          <label class="field" id="price-field">
+            <span>Price</span>
+            <input id="order-price" inputmode="decimal" placeholder="0.0000000" required>
+          </label>
+          <label class="field">
+            <span>Quantity</span>
+            <input id="order-qty" inputmode="decimal" placeholder="0.0000000" required>
+          </label>
+          <div class="flags">
+            <label class="flag"><input type="checkbox" id="order-postonly"><span>Post only</span></label>
+            <label class="flag"><input type="radio" name="tif" value="gtc" checked><span>GTC</span></label>
+            <label class="flag"><input type="radio" name="tif" value="ioc"><span>IOC</span></label>
+            <label class="flag"><input type="radio" name="tif" value="fok"><span>FOK</span></label>
+          </div>
+          <div class="est" id="order-est"></div>
+          <button type="submit" id="order-submit" class="btn btn-buy">Place buy order</button>
+          <p class="form-msg" id="form-msg" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <!-- Recent trades -->
+      <section class="panel panel-trades" aria-label="Recent trades">
+        <header class="panel-head"><h2>Recent trades</h2></header>
+        <div class="book-head"><span>Price</span><span>Size</span><span>Time</span></div>
+        <div id="trades" class="trades-list"></div>
+      </section>
+
+      <!-- Open orders + balances -->
+      <section class="panel panel-orders" aria-label="Open orders">
+        <header class="panel-head">
+          <h2>My orders</h2>
+          <button id="cancel-all" class="btn btn-ghost btn-sm">Cancel all</button>
+        </header>
+        <div id="orders" class="orders-list"><p class="empty">Sign in to trade.</p></div>
+      </section>
+
+      <section class="panel panel-balances" aria-label="Balances">
+        <header class="panel-head"><h2>Balances</h2></header>
+        <div id="balances" class="balances-list"><p class="empty">—</p></div>
+      </section>
+    </div>
+
+    <!-- Mobile panel navigation (auto-fit switches to tabs) -->
+    <nav class="mobile-tabs" role="tablist" aria-label="Panels">
+      <button data-panel="panel-chart" class="tab active">Chart</button>
+      <button data-panel="panel-book" class="tab">Book</button>
+      <button data-panel="panel-form" class="tab">Trade</button>
+      <button data-panel="panel-trades" class="tab">Trades</button>
+      <button data-panel="panel-orders" class="tab">Orders</button>
+    </nav>
+  </main>
+
+  <!-- ======================= TRANSPARENCY VIEW ======================= -->
+  <main id="view-transparency" class="view hidden" role="main">
+    <section class="panel" aria-label="Listings">
+      <header class="panel-head"><h2>Listings &amp; lifecycle</h2></header>
+      <div class="table-wrap"><table id="t-listings" class="data-table">
+        <thead><tr><th>Asset</th><th>Issuer</th><th>State</th><th>Supply</th><th>Holders</th><th>Flags</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+    <div class="two-col">
+      <section class="panel" aria-label="Volumes">
+        <header class="panel-head"><h2>24h volume (quote)</h2></header>
+        <div class="table-wrap"><table id="t-volumes" class="data-table">
+          <thead><tr><th>Market</th><th>Volume</th></tr></thead><tbody></tbody>
+        </table></div>
+      </section>
+      <section class="panel" aria-label="Fees">
+        <header class="panel-head"><h2>Fee schedules</h2></header>
+        <div class="table-wrap"><table id="t-fees" class="data-table">
+          <thead><tr><th>Market</th><th>Maker bps</th><th>Taker bps</th></tr></thead><tbody></tbody>
+        </table></div>
+      </section>
+    </div>
+    <section class="panel" aria-label="Reconciliation">
+      <header class="panel-head"><h2>Reconciliation status</h2></header>
+      <pre id="t-recon" class="recon">Loading…</pre>
+    </section>
+    <section class="panel" aria-label="Custody">
+      <header class="panel-head"><h2>Custody structure</h2></header>
+      <div class="table-wrap"><table id="t-custody" class="data-table">
+        <thead><tr><th>Asset</th><th>Hot liability</th><th>Tracked</th><th>Hot ratio</th></tr></thead><tbody></tbody>
+      </table></div>
+      <p class="hint">Hot wallets hold at most 15% of platform-tracked value per asset; breach auto-gates withdrawals (FR-W4). Cold storage requires 3-of-5 quorum signing.</p>
+    </section>
+  </main>
+
+  <!-- ======================= ADMIN VIEW ======================= -->
+  <main id="view-admin" class="view hidden" role="main">
+    <section class="panel" aria-label="Admin session">
+      <header class="panel-head"><h2>Console</h2><span id="admin-identity" class="hint"></span></header>
+      <div id="admin-login" class="admin-login">
+        <p class="hint">Sign in with an administrator account. Every action is audit-logged (FR-M3).</p>
+        <form id="admin-login-form" autocomplete="off">
+          <label class="field"><span>Username</span><input id="admin-user" required></label>
+          <label class="field"><span>Password</span><input id="admin-pass" type="password" required></label>
+          <button type="submit" class="btn btn-primary">Sign in</button>
+          <p class="form-msg" id="admin-msg" role="status"></p>
+        </form>
+      </div>
+      <div id="admin-panel" class="admin-panel hidden">
+        <div class="admin-tabs" role="tablist">
+          <button data-atab="listings" class="nav-btn active">Listings</button>
+          <button data-atab="ops" class="nav-btn">Operations</button>
+          <button data-atab="audit" class="nav-btn">Audit trail</button>
+        </div>
+
+        <div id="atab-listings">
+          <h3>New application</h3>
+          <form id="listing-apply-form" class="inline-form" autocomplete="off">
+            <label class="field"><span>Code</span><input id="la-code" placeholder="CODE" required></label>
+            <label class="field"><span>Issuer (G…)</span><input id="la-issuer" required></label>
+            <label class="field"><span>Home domain</span><input id="la-domain" placeholder="issuer.example.com" required></label>
+            <label class="field"><span>Challenge nonce</span><input id="la-nonce" required></label>
+            <label class="field"><span>Signature (hex)</span><input id="la-signature" required></label>
+            <button type="submit" class="btn btn-primary">Submit application</button>
+            <p class="form-msg" id="la-msg" role="status"></p>
+          </form>
+          <h3>Pipeline</h3>
+          <div class="table-wrap"><table id="a-listings" class="data-table">
+            <thead><tr><th>ID</th><th>Asset</th><th>State</th><th>Verified by</th><th>Approved by</th><th>Actions</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+
+        <div id="atab-ops" class="hidden">
+          <h3>Kill switches (FR-M2)</h3>
+          <div class="switch-row" id="killswitches">
+            <button data-switch="trade_global" class="btn btn-danger">Halt ALL trading</button>
+            <button data-switch="withdrawals" class="btn btn-danger">Gate withdrawals</button>
+            <button data-switch="onboarding" class="btn btn-danger">Freeze onboarding</button>
+          </div>
+          <h3>Market status</h3>
+          <div class="table-wrap"><table id="a-markets" class="data-table">
+            <thead><tr><th>Market</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody>
+          </table></div>
+          <h3>Withdrawal approvals</h3>
+          <div class="table-wrap"><table id="a-withdrawals" class="data-table">
+            <thead><tr><th>ID</th><th>Account</th><th>Asset</th><th>Amount</th><th>State</th><th>Approvals</th><th>Action</th></tr></thead><tbody></tbody>
+          </table></div>
+          <h3>Scheduled fee changes (FR-M4)</h3>
+          <form id="fee-form" class="inline-form" autocomplete="off">
+            <label class="field"><span>Market</span><input id="fee-market" placeholder="BASE/QUOTE" required></label>
+            <label class="field"><span>Maker bps</span><input id="fee-maker" inputmode="numeric" value="10" required></label>
+            <label class="field"><span>Taker bps</span><input id="fee-taker" inputmode="numeric" value="20" required></label>
+            <label class="field"><span>Activate in (s)</span><input id="fee-delay" inputmode="numeric" value="30" required></label>
+            <button type="submit" class="btn btn-primary">Schedule</button>
+            <p class="form-msg" id="fee-msg" role="status"></p>
+          </form>
+        </div>
+
+        <div id="atab-audit" class="hidden">
+          <div class="table-wrap"><table id="a-audit" class="data-table">
+            <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Subject</th><th>Detail</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Login modal -->
+  <dialog id="login-modal" class="modal">
+    <form id="login-form" method="dialog" autocomplete="off">
+      <h2>Sign in</h2>
+      <label class="field"><span>Username</span><input id="login-user" required></label>
+      <label class="field"><span>Password</span><input id="login-pass" type="password" required></label>
+      <div class="modal-actions">
+        <button type="button" id="login-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+      </div>
+      <p class="form-msg" id="login-msg" role="status"></p>
+      <p class="hint">Sessions are revocable; 2FA (TOTP) is required for withdrawals and API keys.</p>
+    </form>
+  </dialog>
+
+  <!-- Backend connection modal (for separately-hosted frontends, e.g. Pages) -->
+  <dialog id="api-modal" class="modal">
+    <form id="api-form" method="dialog" autocomplete="off">
+      <h2>Backend server</h2>
+      <p class="hint">URL of a running platform server (rust/crates/server) that serves
+        <code>/v1</code> and the WebSocket stream — for example
+        <code>https://oalp.example.com</code>. Leave empty for same-origin mode
+        (when the server itself hosts this interface). The value is stored in
+        this browser only.</p>
+      <label class="field"><span>Backend URL</span><input id="api-url" inputmode="url" placeholder="https://oalp.example.com"></label>
+      <div class="modal-actions">
+        <button type="button" id="api-clear" class="btn btn-ghost">Clear</button>
+        <button type="submit" class="btn btn-primary">Save &amp; reconnect</button>
+      </div>
+      <p class="form-msg" id="api-msg" role="status"></p>
+    </form>
+  </dialog>
+
+  <footer class="statusbar">
+    <span id="status-left">Ready.</span>
+    <span id="status-right"></span>
+  </footer>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/autofit.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ws.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,26 +1,151 @@
 # Open Asset Listing Platform
 
-An open platform for creating, publishing, browsing, and managing asset listings — built to be extended.
+A neutral, production-shaped exchange listing venue: any qualified issuer
+applies through one identical pipeline, an independent matching engine
+executes under published rules, an append-only double-entry ledger keeps
+the books explainable, listing governance is anchored onchain (Soroban /
+Stellar), and everything — servers to database — is open source.
 
-## Overview
+Built against the technical specification in
+`Open-Asset-Listing-Platform_Technical-Specification-RFP.docx`
+(requirement IDs like `FR-T2` / `NFR-1` are traceable end-to-end in
+[docs/TRACEABILITY.md](docs/TRACEABILITY.md)).
 
-This repository hosts the Open Asset Listing Platform: a public catalog where assets can be listed, searched, and inspected, with clean data contracts so third parties can integrate.
+---
 
-## Status
+## What is in this repository
 
-Repository bootstrap. The implementation plan and initial architecture are being drafted.
+| Component | Language | Purpose |
+| --- | --- | --- |
+| `rust/crates/engine` | Rust | Deterministic matching core: price-time priority, limit/market orders, GTC/IOC/FOK, post-only, self-trade prevention, versioned fees, event journal + byte-identical replay (FR-T1..T10) |
+| `rust/crates/ledger` | Rust | Append-only double-entry ledger with SHA-256 hash chain, idempotent events, breaks, day-end closes (FR-R1..R6) |
+| `rust/crates/onchain` | Rust (Soroban) | Onchain listing registry smart contract: issuer-challenge verification executed onchain, dual-control approvals, lifecycle state machine (ADR-005) |
+| `rust/crates/server` | Rust (axum) | API gateway: REST `/v1`, WebSocket market data, sessions + TOTP + scoped HMAC API keys, listing pipeline (SEP-1 + Horizon + ed25519 challenge), withdrawal policy engine, kill-switches, admin console backend, serves the frontend |
+| `cpp/verifier` | C++17 | **Independent** re-implementation of the matching core; re-executes command journals and proves byte-identical event logs and state hashes across languages (FR-T10, Gate G2 evidence) |
+| `cpp/ingest` | C11 + C++17 | Settlement boundary: SSE parser + Horizon deposit watcher (OpenSSL TLS), memo policy (FR-W2, FR-W6) |
+| `frontend/` | HTML/CSS/JS (no build step) | Responsive trading terminal + transparency page + admin console, with screen-size detection and auto-fit (`frontend/js/autofit.js`) |
+| `db/` | SQL | PostgreSQL schema: append-only enforcement via triggers, exact NUMERIC money, full Section-9 data model |
+| `deploy/` | Docker/IaC | docker-compose full stack, multi-stage Dockerfiles, Prometheus config |
+| `tools/` | Node/bash | End-to-end platform check (50 assertions), reference market maker (public-API client only), asset-agnostic audit |
+| `docs/` | Markdown/YAML | Architecture, ADRs, runbooks, traceability matrix, delivery plan, OpenAPI 3.1 |
 
-## Repository Layout
+**Asset-agnostic by construction**: no asset symbol, issuer, or
+client-specific rule exists in engine, ledger, server, C/C++, or onchain
+source. Asset facts live only in `config/seed.json` (data). This is a hard
+RFP constraint (§4), enforced in CI by `tools/audit_asset_agnostic.sh`.
 
-| Path | Purpose |
-| --- | --- |
-| `/docs` | Design notes, API contracts, and decision records |
-| `/src` | Application source code (stack to be finalized) |
+---
 
-## Contributing
+## Quickstart (one machine, < 10 minutes)
 
-Issues and pull requests are welcome. For significant changes, please open an issue first to discuss the proposed approach.
+Prerequisites: Rust 1.75+ (or Docker), Node 22+.
+
+```bash
+# 1. Build and run (serves API + trading terminal on :8080)
+cd rust
+cargo run -p server -- --config-dir ../config --frontend-dir ../frontend --bind 127.0.0.1:8080
+
+# 2. Open the terminal
+#    http://127.0.0.1:8080
+
+# 3. Sign in (development seed accounts, rotate before staging):
+#    trader / trader-dev-pass          (individual tier)
+#    makerbot / maker-dev-pass         (institutional tier, API access)
+#    listing1, listing2, compliance, treasury, root  (admin roles)
+
+# 4. Add liquidity with the reference market maker (a public-API client)
+node tools/mm_bot.mjs --market PESA/XLM
+```
+
+Or with Docker (server + PostgreSQL + optional Prometheus/Grafana):
+
+```bash
+cd deploy
+docker compose up oalp-server postgres        # production-shaped
+docker compose --profile dev up              # + reference market maker
+docker compose --profile observability up    # + Prometheus + Grafana
+```
+
+### Verify the whole platform
+
+```bash
+node tools/e2e_check.mjs                     # 50 end-to-end assertions
+cd cpp/verifier && make check                # cross-language determinism proof
+bash tools/audit_asset_agnostic.sh           # asset-agnostic core audit
+cargo test --workspace                       # unit + FR acceptance tests (rust/)
+```
+
+CI runs all of the above on every push (`.github/workflows/ci.yml`).
+
+---
+
+## The trading terminal
+
+- **Fully responsive**: `frontend/js/autofit.js` detects viewport size,
+  orientation, DPR, and touch capability, classifies the device
+  (mobile / tablet / laptop / desktop / ultrawide), re-flows the grid,
+  scales typography, switches to tab navigation on mobile, and enforces
+  44px touch targets. Resize the window — no reloads, no breakage.
+- **Working buttons everywhere**: sign in, place/cancel orders (limit,
+  market, post-only, IOC/FOK), click order-book prices to fill the form,
+  CSV exports, market selector, interval switching, admin console
+  actions — all wired to the live API and WebSocket stream.
+- **Live data**: order book with sequenced deltas, trades tape, 1s
+  tickers, candle chart (canvas, DPR-aware), private account stream.
+
+## Frontend on GitHub Pages
+
+The interface deploys as a static site to GitHub Pages via
+`.github/workflows/pages.yml` — no build step (ADR-006). Pages serves the
+frontend only; point it at a running platform server to trade:
+
+1. Deploy the server anywhere (Docker: `deploy/docker-compose.yml`, or
+   `cargo run -p server`), on any domain with CORS/WebSocket access.
+2. Open the Pages site, click **Backend** in the top bar, and enter the
+   server URL — or visit the site once with `?api=https://your-server`
+   (the value persists in `localStorage`, per browser).
+3. Without a backend the terminal stays in offline mode with a clear
+   status message; same-origin self-hosting remains unchanged
+   (`cargo run -p server -- --frontend-dir ../frontend`).
+
+## API
+
+- REST surface and WS protocol: [docs/api/openapi.yaml](docs/api/openapi.yaml)
+  (OpenAPI 3.1), also served by the reference implementation.
+- Error codes are semantic (`invalid_tick_size`, `insufficient_funds`,
+  `dual_control_required`, ...) with human-readable detail.
+- Idempotency keys on every mutating trading/withdrawal call.
+
+## Security model (implemented)
+
+- PBKDF2-HMAC-SHA256 password hashing, constant-time comparisons
+- TOTP (RFC 6238) second factor enforced for withdrawals and API-key
+  creation; API keys are scoped (`read`/`trade`/`withdraw`) and
+  HMAC-SHA256 request-signed with a 30s freshness window
+- Sessions are revocable per-device with immediate effect
+- RBAC: viewer / listing officer / compliance officer / treasury
+  operator / superadmin; dual control on listing approval and large
+  withdrawals
+- Kill-switches: global trade halt, per-market halt, withdrawal gate,
+  onboarding freeze — each independently and reversibly engaged
+  (runbook RB-001)
+- Append-only ledger with SHA-256 hash chain and tamper detection
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — component view, data flow,
+  environment topology
+- [docs/TRACEABILITY.md](docs/TRACEABILITY.md) — every RFP requirement ID →
+  code + tests
+- [docs/adr/](docs/adr/) — architecture decision records
+- [docs/runbooks/](docs/runbooks/) — operational runbooks (kill switches,
+  replay recovery, no-memo deposits, withdrawal crash recovery, hot wallet
+  rebalancing)
+- [docs/DELIVERY.md](docs/DELIVERY.md) — milestone/gate mapping for the
+  RFP delivery sequence
 
 ## License
 
-License to be determined.
+Apache-2.0. All third-party dependencies are permissively licensed
+(Rust crates, OpenSSL, Node); the software bill of materials is derivable
+from `rust/Cargo.lock` and lockfiles.

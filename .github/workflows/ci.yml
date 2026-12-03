@@ -1,0 +1,106 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust workspace (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (deny warnings on core crates)
+        run: cargo clippy -p engine -p ledger -- -D warnings
+      - name: Tests (engine, ledger, onchain, server)
+        run: cargo test --workspace
+      - name: Build server binary
+        run: cargo build -p server
+
+  determinism:
+    name: Cross-language determinism (C++ verifier vs Rust engine)
+    runs-on: ubuntu-latest
+    needs: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Regenerate fixtures from the Rust engine
+        run: cargo run -q -p engine --example dump_session -- ../cpp/verifier/fixtures
+        working-directory: rust
+      - name: Build and run the independent C++ verifier
+        run: make verifier && ./verifier fixtures
+        working-directory: cpp/verifier
+
+  cpp:
+    name: C/C++ settlement components
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenSSL dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - name: Verifier unit tests
+        run: make test
+        working-directory: cpp/verifier
+      - name: Ingest unit + SSE integration tests
+        run: make test && make check
+        working-directory: cpp/ingest
+
+  asset-agnostic-audit:
+    name: Asset-agnostic audit (RFP §4 MUST)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan engine-level code for asset names
+        run: bash tools/audit_asset_agnostic.sh
+
+  e2e:
+    name: Platform end-to-end check
+    runs-on: ubuntu-latest
+    needs: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build server
+        run: cargo build -q -p server
+        working-directory: rust
+      - name: Install e2e dependencies
+        run: npm install --no-save @noble/curves@1.9.7
+      - name: Run end-to-end platform check
+        run: node tools/e2e_check.mjs
+
+  frontend:
+    name: Frontend syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax-check all frontend scripts
+        run: |
+          for f in frontend/js/*.js; do
+            node --check "$f"
+          done
+      - name: Frontend tooling syntax
+        run: node --check tools/e2e_check.mjs && node --check tools/mm_bot.mjs

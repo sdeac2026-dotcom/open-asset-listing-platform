@@ -1,0 +1,19 @@
+# Multi-stage build: Rust workspace -> minimal runtime image.
+FROM rust:1-slim AS builder
+WORKDIR /build
+COPY rust/ .
+RUN cargo build --release -p server
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates wget && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=builder /build/target/release/oalp-server /usr/local/bin/oalp-server
+COPY config/ /app/config/
+COPY frontend/ /app/frontend/
+ENV OALP_BIND=0.0.0.0:8080
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=5s --retries=12 \
+    CMD wget -qO- http://127.0.0.1:8080/readyz || exit 1
+ENTRYPOINT ["oalp-server"]
+CMD ["--config-dir", "/app/config", "--frontend-dir", "/app/frontend", "--bind", "0.0.0.0:8080"]
